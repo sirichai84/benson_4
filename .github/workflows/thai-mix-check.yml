@@ -165,4 +165,8 @@ jobs:
               return "".join(pieces[i] for i in ids if not pieces[i].startswith("<")).replace("\u2581", " ")
           score(own, "OpenThai CTC own features")
           PY
-          python -I "$RUNNER_TEMP/w/measure.py"
+          python -I "$RUNNER_TEMP/w/measure.py" 2> "$RUNNER_TEMP/err.txt" || {
+            cat "$RUNNER_TEMP/err.txt"
+            echo "::error title=Why::$(tail -c 3000 "$RUNNER_TEMP/err.txt" | python -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","").replace("\n","%0A"))')"
+            exit 1
+          }

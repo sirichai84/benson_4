@@ -98,7 +98,7 @@ public static partial class ThaiCommands
     [GeneratedRegex("^(benson|เบนสัน|เฮ้|ช่วย|กรุณา|โปรด|รบกวน|ลอง|ขอ)[\\s,]*", RegexOptions.IgnoreCase)]
     private static partial Regex Asking();
 
-    [GeneratedRegex("\\s*(ให้หน่อย|ให้ที|ให้ด้วย|หน่อยครับ|หน่อยค่ะ|หน่อย|ด้วย|ครับ|คับ|ค่ะ|คะ|นะ|ที|เลย|ขึ้นมา)$")]
+    [GeneratedRegex("\\s*(ให้หน่อย|ให้ที|ให้ด้วย|หน่อย|ด้วย|ครับ|คับ|ค่ะ|คะ|นะ|ที|เลย|ขึ้นมา)$")]
     private static partial Regex Soft();
 
     [GeneratedRegex("^(เปิด|รัน)\\s*(โปรแกรม|แอปพลิเคชัน|แอปพลิเคชั่น|แอป|แอพ)?\\s*(?<app>.+)$")]
