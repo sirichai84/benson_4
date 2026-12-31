@@ -115,13 +115,13 @@ public sealed class ThaiSpeechTests
     {
         var audio = new float[16_000 * 40];
         Array.Fill(audio, 0.5f);
-        // A pause 12 seconds in.
-        Array.Clear(audio, 16_000 * 12, 16_000 / 2);
+        // A pause 7 seconds in.
+        Array.Clear(audio, 16_000 * 7, 16_000 / 2);
         var parts = AudioParts.Split(audio);
         Assert.That(parts.Sum(p => p.Length), Is.EqualTo(audio.Length));
         Assert.That(parts.Select(p => p.Start), Is.EqualTo(parts.Select((_, i) => parts.Take(i).Sum(p => p.Length))));
-        Assert.That(parts.Max(p => p.Length), Is.LessThanOrEqualTo(16_000 * 15));
-        Assert.That(parts[0].Length, Is.InRange(16_000 * 12, 16_000 * 12 + 16_000 / 2));
+        Assert.That(parts.Max(p => p.Length), Is.LessThanOrEqualTo(16_000 * 10));
+        Assert.That(parts[0].Length, Is.InRange(16_000 * 7, 16_000 * 7 + 16_000 / 2));
         Assert.That(AudioParts.Split(new float[100]), Is.EqualTo(new[] { (0, 100) }));
     }
 

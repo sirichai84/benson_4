@@ -8,7 +8,8 @@ namespace Benson.Windows.Audio;
 
 /// <summary>
 /// <c>Benson.exe --thai-speech-check a.wav b.wav</c>: fetches the Thai voice pack if it is missing, as Settings does, and
-/// writes down what it hears in each 16 kHz mono recording, then in all of them as one long one. No microphone.
+/// writes down what it hears in each 16 kHz mono recording, then in all of them as one long one, forwards and backwards.
+/// No microphone.
 /// </summary>
 internal static class ThaiSpeechCheck
 {
@@ -23,15 +24,20 @@ internal static class ThaiSpeechCheck
             return 1;
         }
 
-        var all = new List<short>();
+        var each = new List<short[]>();
         bool heardAll = paths.Count > 0;
         foreach (string path in paths)
         {
             short[] pcm = Read(path);
-            all.AddRange(pcm);
+            each.Add(pcm);
             heardAll &= Hear(stt, output, Path.GetFileName(path), pcm);
         }
-        if (paths.Count > 1) heardAll &= Hear(stt, output, "all", [.. all]);
+        // Several sentences at once is where the model leaves one out (see AudioParts).
+        if (paths.Count > 1)
+        {
+            heardAll &= Hear(stt, output, "all", [.. each.SelectMany(p => p)]);
+            heardAll &= Hear(stt, output, "reversed", [.. Enumerable.Reverse(each).SelectMany(p => p)]);
+        }
         output.WriteLine(heardAll ? "thai speech: ok" : "thai speech: nothing heard");
         return heardAll ? 0 : 1;
     }

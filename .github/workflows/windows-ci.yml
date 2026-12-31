@@ -104,7 +104,14 @@ jobs:
           Write-Host $said
           Write-Host ("::notice title=Thai speech on Windows::" + $said.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A"))
           if ($said -notmatch 'thai speech: ok') { throw "Thai speech does not work in the finished app." }
-          if ($said -notmatch 'เอเชียตะวันออกเฉียงใต้') { throw "Thai speech was not written down as expected." }
+          # All three sentences, each alone and in both long recordings: none may be left out.
+          $lines = $said -split "`r?`n" | Where-Object { $_ -match 'audio,' }
+          if ($lines.Count -ne 5) { throw "Expected five results, got $($lines.Count)." }
+          foreach ($long in $lines | Where-Object { $_ -match '^(all|reversed) ' }) {
+            foreach ($words in 'ท่าเรือ', 'ห้องประชุม', 'อาเซียน') {
+              if ($long -notmatch $words) { throw "A long recording lost a sentence: $words is missing." }
+            }
+          }
 
       # An old copy really becomes a new one here, and tampered, crashing and unusable updates are turned away.
       - name: Update rehearsal
