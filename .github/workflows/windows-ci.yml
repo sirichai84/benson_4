@@ -3,7 +3,8 @@ name: CI (Windows)
 # The Windows app lives in windows/. This runs only when it (or this workflow) changes.
 on:
   push:
-    branches: [ main ]
+    # claude/** so that work on a branch is built and tested before there is a pull request.
+    branches: [ main, "claude/**" ]
     paths:
       - "windows/**"
       - "scripts/update_rehearsal.py"

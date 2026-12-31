@@ -4,7 +4,8 @@ name: CI (Linux)
 # either changes (plus the shared voice data and the two speech files it compiles from windows/).
 on:
   push:
-    branches: [ main ]
+    # claude/** so that work on a branch is built and tested before there is a pull request.
+    branches: [ main, "claude/**" ]
     paths:
       - "linux/**"
       - "windows/src/Benson.Core/**"
