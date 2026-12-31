@@ -10,6 +10,12 @@ namespace Benson.Core.Audio;
 /// </summary>
 public static partial class ThaiSpeech
 {
+    /// <summary>What the model is told about a command of a user who speaks Thai.</summary>
+    public const string NoteForModel =
+        "The user speaks Thai with English words mixed in, and spoken commands are written down by an on-device recognizer. " +
+        "English app names and technical terms in them may be spelled wrongly or written in Thai letters: read those by their " +
+        "sound, with what is on screen. When the words could mean two different actions, ask.";
+
     public static bool HasThai(string? text) => text?.Any(c => c is >= '\u0E01' and <= '\u0E5B') == true;
 
     /// <summary>

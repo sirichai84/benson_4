@@ -2289,6 +2289,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
             (SafetyGate.IsBrowserApp(front.AppName) || SafetyGate.IsBrowserApp(front.ProcessName))
             ? SpokenPlaces.PartOfPageNote(place) : null;
         extraTrustedNoteForNextTurn = Notes(windowsNote, extraTrustedNoteForNextTurn);
+        if (isOwnWords && _state.IsThaiSpeech)
+            extraTrustedNoteForNextTurn = Notes(ThaiSpeech.NoteForModel, extraTrustedNoteForNextTurn);
         int? turnLimitOverride = TurnLimitOverride;
         int turnLimit = TurnBudgetPolicy.InitialLimit(turnLimitOverride);
         int turnsCompleted = 0;
@@ -4716,6 +4718,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
             await runShortcut(shortcut).ConfigureAwait(false);
             return true;
         }
+        // The same commands in Thai. From here on they are the English ones, so every check below is made on them.
+        if (ThaiCommands.AsEnglish(raw) is { } inEnglish) (raw, stripped, low) = (inEnglish, inEnglish, inEnglish.ToLowerInvariant());
         if (low is "show last reply") { _state.RecallLastReply(); return true; }
         if (low is "repeat that") { _state.RecallLastReply(aloud: true); return true; }
         if (low is "undo all of that" or "rewind that" or "undo what you just did" or "undo everything" or "rewind last task" or "undo that task")

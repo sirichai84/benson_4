@@ -208,6 +208,65 @@ public sealed class ThaiSpeechTests
         Assert.That(ears.State.LiveStatusText, Does.Contain("โมเดลเสียงไทย"));
     }
 
+    [TestCase("บันทึก", "save")]
+    [TestCase("คัดลอกให้หน่อยครับ", "copy")]
+    [TestCase("ช่วยคัดลอกทั้งหมด", null)]
+    [TestCase("เลือกทั้งหมด", "select all")]
+    [TestCase("เปิด tab ใหม่", "new tab")]
+    [TestCase("ปิด tab นี้ครับ", "close tab")]
+    [TestCase("เลื่อนลงอีกหน่อย", "scroll down")]
+    [TestCase("เลื่อนลงนิดหน่อย", "scroll down a little")]
+    [TestCase("เปิด Chrome ให้หน่อย", "open Chrome")]
+    [TestCase("ช่วยเปิดโปรแกรม Visual Studio Code", "open Visual Studio Code")]
+    [TestCase("เปิดเครื่องคิดเลข", "open calculator")]
+    [TestCase("Benson เปิดโน้ตแพด", "open notepad")]
+    // More than a single command, or a name that is not one: the model takes these.
+    [TestCase("เปิด YouTube แล้วค้นหาเพลง", null)]
+    [TestCase("เปิดไฟล์ Excel ล่าสุด", null)]
+    [TestCase("ส่ง email หาทีม", null)]
+    [TestCase("ลบไฟล์ทั้งหมด", null)]
+    [TestCase("open Chrome", null)]
+    public void EverydayThaiCommandsArePutAsTheEnglishOnes(string heard, string? english) =>
+        Assert.That(ThaiCommands.AsEnglish(heard), Is.EqualTo(english));
+
+    [TestCase("บันทึก", "ctrl+s")]
+    [TestCase("เปิด tab ใหม่ครับ", "ctrl+t")]
+    [TestCase("ย้อนกลับ", "alt+left")]
+    [CancelAfter(30_000)]
+    public async Task AThaiCommandIsDoneAtOnceWithNoModel(string command, string keys)
+    {
+        using var desk = new LoopTests.Desk(_ => [new(0, """{"say":"Done.","actions":[],"more_steps":false}""")]);
+        await desk.Do(command);
+        Assert.That(desk.Input.Hotkeys, Is.EqualTo(new[] { keys }));
+        Assert.That(desk.Model.Requests, Is.Zero);
+    }
+
+    [Test, CancelAfter(30_000)]
+    public async Task AnAppNamedInEnglishInsideThaiOpensAtOnce()
+    {
+        using var desk = new LoopTests.Desk(_ => [new(0, """{"say":"Done.","actions":[],"more_steps":false}""")]);
+        var opened = new List<string>();
+        desk.Tools.WhenAppOpened = name => { opened.Add(name); return new(true, "ok"); };
+        await desk.Do("เปิด Notepad ให้หน่อย");
+        Assert.That(opened, Has.Count.EqualTo(1));
+        Assert.That(opened[0], Does.Contain("notepad").IgnoreCase);
+        Assert.That(desk.Model.Requests, Is.Zero);
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task HoldingTheKeyWorksWithoutTheEnglishLiveEngine()
+    {
+        using var ears = new NameCheckTests.Ears(withVoicePack: true, liveEngine: false);
+        ears.State.SpeechLanguage = SpeechLanguageChoice.Thai;
+        ears.Pack.Hears = "เปิด Chrome";
+        ears.Voice.BeginPushToTalkCapture();
+        ears.Hum();
+        ears.Voice.EndPushToTalkCapture();
+        Assert.That(await Until(() => ears.Heard.Count == 1), Is.True);
+        Assert.That(ears.Heard[0].Command, Is.EqualTo("เปิด Chrome"));
+    }
+
     private static async Task<bool> Until(Func<bool> done, int ms = 8_000)
     {
         for (int waited = 0; waited < ms; waited += 20)

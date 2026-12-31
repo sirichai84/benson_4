@@ -938,7 +938,7 @@ public sealed class NameCheckTests
         private readonly TempFolder _folder = new();
         private readonly EarlybirdLocalStt _earlybird;
 
-        public Ears(bool withVoicePack = false)
+        public Ears(bool withVoicePack = false, bool liveEngine = true)
         {
             State = _folder.NewState(new InMemorySecretStore());
             _earlybird = new EarlybirdLocalStt { OverrideModelDirectory = _folder.Path };
@@ -950,7 +950,7 @@ public sealed class NameCheckTests
             Voice.SteeringNoteReceived += (text, open) => Add(Notes, text, open);
             Voice.SessionSlept += () => Sleeps++;
             Voice.Start();
-            if (!withVoicePack) return;
+            if (!withVoicePack || !liveEngine) return;
             // As if Earlybird were listening: its model is not on the test machine.
             State.IsEarlybirdAvailable = true;
             typeof(WakeAndSttController).GetMethod("SetUsingEarlybirdLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
