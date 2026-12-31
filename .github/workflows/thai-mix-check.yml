@@ -101,17 +101,21 @@ jobs:
           VOICES = ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"]
 
           async def make(text, voice, path):
-              for attempt in range(4):
+              for attempt in range(7):
                   try:
-                      await edge_tts.Communicate(text, voice).save(path); return
-                  except Exception:
-                      if attempt == 3: raise
-                      await asyncio.sleep(5)
+                      await asyncio.sleep(1)
+                      await edge_tts.Communicate(text, voice).save(path); return True
+                  except Exception as e:
+                      print("tts", attempt, text, type(e).__name__)
+                      await asyncio.sleep(10 * (attempt + 1))
+              print(f"::warning::no synthetic speech for: {text} ({voice})")
+              return False
 
           clips = []
           for v in VOICES:
               for i, (text, eng, thai) in enumerate(SAY):
-                  p = f"{D}/{v}-{i}.mp3"; asyncio.run(make(text, v, p))
+                  p = f"{D}/{v}-{i}.mp3"
+                  if not asyncio.run(make(text, v, p)): continue
                   a, sr = sf.read(p, dtype="float32")
                   n = int(len(a) * 16000 / sr)
                   # to 16 kHz as the app hears it: low pass, then linear interpolation
@@ -132,11 +136,12 @@ jobs:
                       g = flat(got)
                       e = sum(any(flat(x) in g for x in w.split("|")) for w in eng); h = sum(flat(w) in g for w in thai)
                       eng_ok += e; eng_all += len(eng); thai_ok += h; thai_all += len(thai); whole += (e == len(eng) and h == len(thai))
-                      if label == "clean": rows.append(f"{'F' if k < len(SAY) else 'M'} {text} => {got}")
+                      if label == "clean": rows.append(f"{text} => {got}")
                   rows.append(f"[{label}] English words {eng_ok}/{eng_all}, Thai words {thai_ok}/{thai_all}, whole sentences {whole}/{len(group)}, real-time factor {secs/audio:.3f}")
-              body = "\n".join(rows); half = len(rows) // 2
+              body = "\n".join(rows)
               print(f"=== {name}\n{body}")
-              for n, chunk in (("1", rows[:len(SAY)]), ("2", rows[len(SAY):])):
+              half = (len(rows) - 2) // 2
+              for n, chunk in (("1", rows[:half + 1]), ("2", rows[half + 1:])):
                   print(f"::notice title={name} ({n})::" + "\n".join(chunk).replace("%", "%25").replace("\n", "%0A"))
 
           def sherpa(rec):
