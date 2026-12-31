@@ -600,6 +600,7 @@ public static class VoiceTurnPolicy
     /// </summary>
     public static bool? ConfirmationAnswer(string? raw, VoiceLexicon.Resolved lexicon)
     {
+        if (ThaiSpeech.HasThai(raw)) return ThaiSpeech.SaysNot(raw) ? false : ThaiSpeech.IsClearYes(raw) ? true : null;
         var low = (raw ?? string.Empty).ToLowerInvariant().Replace('\u2019', '\'');
         if (SaysNot(low) || MatchesAnyPhrase(low, lexicon.DenyWords)) return false;
         return MatchesAnyPhrase(low, lexicon.ConfirmWords) ? true : null;
@@ -641,6 +642,9 @@ public static class VoiceTurnPolicy
     {
         static string[] Words(string? s) =>
             Regex.Matches((s ?? string.Empty).ToLowerInvariant(), @"\p{L}+").Select(m => m.Value).ToArray();
+        if (ThaiSpeech.HasThai(raw))
+            return (card?.ButtonNamedIn(raw, wakeWord) ?? ThaiSpeech.IsYes(raw)) &&
+                   (!needsName || raw!.Contains("เบนสัน", StringComparison.Ordinal));
         var said = Words(raw);
         var name = Words(wakeWord);
         bool isYes = card?.ButtonNamedIn(raw, wakeWord) ??
@@ -700,6 +704,7 @@ public static class VoiceTurnPolicy
 
     public static bool IsExplicitStopIntent(string raw, string wakeWord = "benson", VoiceLexicon.Resolved? lexicon = null)
     {
+        if (ThaiSpeech.HasThai(raw)) return ThaiSpeech.IsStop(raw);
         var lex = lexicon ?? VoiceLexicon.Active;
         var trimmed = TrimWhitespaceAndPunctuation(raw);
         if (trimmed.Length == 0 || WakeWordMatcher.LooksLikeThirdPersonOrHypothetical(trimmed)) return false;

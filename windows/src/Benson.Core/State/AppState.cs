@@ -1008,6 +1008,25 @@ public sealed partial class AppState : INotifyPropertyChanged
     }
     public bool HasCompletedOnboarding { get => _settings.HasCompletedOnboarding; set { if (_settings.HasCompletedOnboarding != value) { _settings.HasCompletedOnboarding = value; Persist(); OnPropertyChanged(); } } }
     public bool VoicePackPendingFromSetup { get => _settings.VoicePackPendingFromSetup; set { if (_settings.VoicePackPendingFromSetup != value) { _settings.VoicePackPendingFromSetup = value; Persist(); OnPropertyChanged(); } } }
+    /// <summary>
+    /// The language commands are spoken in. Thai is push-to-talk only for now, so choosing it also sets a key to hold when
+    /// there is none.
+    /// </summary>
+    public SpeechLanguageChoice SpeechLanguage
+    {
+        get => _settings.SpeechLanguage;
+        set
+        {
+            if (_settings.SpeechLanguage == value) return;
+            _settings.SpeechLanguage = value;
+            Persist();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsThaiSpeech));
+            if (value == SpeechLanguageChoice.Thai && PushToTalkTrigger == PushToTalkTrigger.Off) PushToTalkTrigger = PushToTalkTrigger.RightCtrlAlt;
+            OnSpeechPlanChanged();
+        }
+    }
+    public bool IsThaiSpeech => SpeechLanguage == SpeechLanguageChoice.Thai;
     public PushToTalkTrigger PushToTalkTrigger { get => _settings.PushToTalkTrigger; set { if (_settings.PushToTalkTrigger != value) { _settings.PushToTalkTrigger = value; Persist(); OnPropertyChanged(); } } }
     public PushToTalkMode PushToTalkMode { get => _settings.PushToTalkMode; set { if (_settings.PushToTalkMode != value) { _settings.PushToTalkMode = value; Persist(); OnPropertyChanged(); } } }
     public bool EnableSystemAudioEar { get => _settings.EnableSystemAudioEar; set { if (_settings.EnableSystemAudioEar != value) { _settings.EnableSystemAudioEar = value; Persist(); OnPropertyChanged(); } } }
@@ -1276,7 +1295,7 @@ public sealed partial class AppState : INotifyPropertyChanged
         }
     }
 
-    public SpeechLanguagePlan SpeechPlan => new(_preferredSpeechLanguages, _systemSpeechLanguages);
+    public SpeechLanguagePlan SpeechPlan => new(_preferredSpeechLanguages, _systemSpeechLanguages, IsThaiSpeech);
 
     /// <summary>
     /// Earlybird hears the wake phrase and the voice pack transcribes commands; the system speech engine takes over

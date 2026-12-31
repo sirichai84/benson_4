@@ -89,6 +89,9 @@ public static class DialogConsequencePolicy
     /// <summary>"Don't save", "Close without saving", "Discard changes", "Terminate": there is no getting back what was not saved or ran.</summary>
     public static bool LosesWork(string? label)
     {
+        if (Audio.ThaiSpeech.HasThai(label) && Audio.ThaiSpeech.Tight(label) is var thai &&
+            (thai.Contains("ไม่บันทึก", StringComparison.Ordinal) || thai.Contains("ไม่ต้องบันทึก", StringComparison.Ordinal) ||
+             thai.Contains("ละทิ้ง", StringComparison.Ordinal))) return true;
         var ws = Words(label);
         return ws.Count <= 6 && (ws.Contains("discard") || ws.Contains("terminate") || DropsChanges(ws));
     }

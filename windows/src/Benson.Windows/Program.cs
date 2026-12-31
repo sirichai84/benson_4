@@ -40,6 +40,11 @@ public static class Program
             return Audio.ParadeeVoice.Check(Console.Out);
         }
 
+        if (args.Contains("--thai-speech-check", StringComparer.Ordinal))
+        {
+            return Audio.ThaiSpeechCheck.Run([.. args.SkipWhile(a => a != "--thai-speech-check").Skip(1)]);
+        }
+
         if (args.Contains("--web-check", StringComparer.Ordinal))
         {
             if (!Console.IsOutputRedirected)

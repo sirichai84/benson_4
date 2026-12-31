@@ -29,6 +29,20 @@ public static class VoicePackFiles
         At(MultilingualAt, "tokens.txt", 93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d")
     ];
 
+    /// <summary>
+    /// Thai: the icefall Zipformer transducer trained on GigaSpeech 2 Thai (its model page says Apache-2.0). The encoder and
+    /// joiner are int8; the decoder is not. Sizes and checksums were measured from this commit on 31 December 2026.
+    /// </summary>
+    private const string ThaiAt = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/";
+
+    private static readonly PinnedFile[] Thai =
+    [
+        At(ThaiAt + "exp/", "encoder-epoch-12-avg-5.int8.onnx", 154_671_320, "9ceb14519103b854bafb41b952ac0aaedc037825c9d5aa991a8849f93d8cfc7d"),
+        At(ThaiAt + "exp/", "decoder-epoch-12-avg-5.onnx", 5_165_084, "21ebb9302e1c72b352a4d14a4ae2cf0364dc741d1007dded5110e720b6e17ef4"),
+        At(ThaiAt + "exp/", "joiner-epoch-12-avg-5.int8.onnx", 1_033_417, "6ee983924b39ed7d5a57a57963daeaaeafcfc2095f0eae5bb0446fbba34842cf"),
+        At(ThaiAt + "data/lang_bpe_2000/", "tokens.txt", 39_142, "dd5fc99e7251a7dff28d459d812607c6dd4a3acfd248bdd8d869a5c251fc44f5")
+    ];
+
     /// <summary>Silero speech detection.</summary>
     public static readonly PinnedFile SpeechDetection = new(
         "silero_vad.onnx", 643_854, "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
@@ -41,8 +55,13 @@ public static class VoicePackFiles
         "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/wespeaker_en_voxceleb_resnet34_LM.onnx",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx");
 
-    public static IReadOnlyList<PinnedFile> For(ParakeetModelChoice choice) =>
-        choice == ParakeetModelChoice.MultilingualV3 ? Multilingual : English;
+    /// <summary>Encoder, decoder, joiner and tokens, in that order.</summary>
+    public static IReadOnlyList<PinnedFile> For(ParakeetModelChoice choice) => choice switch
+    {
+        ParakeetModelChoice.MultilingualV3 => Multilingual,
+        ParakeetModelChoice.ThaiZipformer => Thai,
+        _ => English
+    };
 
     private static PinnedFile At(string folder, string name, long bytes, string sha256) => new(name, bytes, sha256, folder + name);
 }

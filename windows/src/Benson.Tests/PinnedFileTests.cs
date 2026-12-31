@@ -158,14 +158,16 @@ public sealed class PinnedFileTests
     public void TheVoicePackComesFromWhereNobodyCanReplaceIt()
     {
         foreach (var choice in Enum.GetValues<ParakeetModelChoice>())
-            Assert.That(VoicePackFiles.For(choice).Select(f => f.Name), Is.EquivalentTo(BensonPaths.ParakeetRequiredFiles));
+            // Encoder, decoder, joiner and tokens: the recognizer takes them in this order.
+            Assert.That(VoicePackFiles.For(choice).Select(f => f.Name.Split('.', '-')[0]), Is.EqualTo(new[] { "encoder", "decoder", "joiner", "tokens" }));
         foreach (var file in All)
         {
-            Assert.That(file.Addresses[0], Does.Match(@"^https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/" + Regex.Escape(file.Name) + "$"));
+            Assert.That(file.Addresses[0], Does.Match(@"^https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/(?:[\w-]+/)*" + Regex.Escape(file.Name) + "$"));
             Assert.That(file.Sha256, Does.Match("^[0-9a-f]{64}$"));
         }
         Assert.That(ParakeetModelChoice.EnglishV2.ApproxDownloadLabel(), Is.EqualTo("~630 MB"));
         Assert.That(ParakeetModelChoice.MultilingualV3.ApproxDownloadLabel(), Is.EqualTo("~640 MB"));
+        Assert.That(ParakeetModelChoice.ThaiZipformer.ApproxDownloadLabel(), Is.EqualTo("~150 MB"));
     }
 
     [Test, Explicit("asks the real servers")]

@@ -13,7 +13,11 @@ namespace Benson.Core.Audio;
 /// speech engine when it has that language (Windows Speech; Linux has none), while Earlybird still hears the wake
 /// phrase.
 /// </summary>
-public sealed record SpeechLanguagePlan(IReadOnlyList<string> PreferredLanguages, IReadOnlySet<string> SystemEngineLanguages)
+/// <param name="ThaiVoice">
+/// The user chose to speak Thai. Then the Thai voice pack writes down every command, whatever the computer's languages are.
+/// </param>
+public sealed record SpeechLanguagePlan(
+    IReadOnlyList<string> PreferredLanguages, IReadOnlySet<string> SystemEngineLanguages, bool ThaiVoice = false)
 {
     /// <summary>The 25 languages Parakeet Multilingual transcribes (two-letter codes).</summary>
     public static readonly IReadOnlySet<string> ParakeetMultilingualLanguages = new HashSet<string>(StringComparer.Ordinal)
@@ -40,10 +44,10 @@ public sealed record SpeechLanguagePlan(IReadOnlyList<string> PreferredLanguages
     private IEnumerable<string> Codes => PreferredLanguages.Select(LanguageCode).Where(c => c.Length > 0);
 
     /// <summary>The language the person most likely speaks: the first preferred one, or English.</summary>
-    public string PrimaryLanguage => Codes.FirstOrDefault() ?? "en";
+    public string PrimaryLanguage => ThaiVoice ? "th" : Codes.FirstOrDefault() ?? "en";
 
     /// <summary>The first preferred language tag as written ("ja-JP"), for picking a system recognizer.</summary>
-    public string PrimaryLanguageTag =>
+    public string PrimaryLanguageTag => ThaiVoice ? "th-TH" :
         PreferredLanguages.FirstOrDefault(t => LanguageCode(t).Length > 0)?.Trim().Replace('_', '-') ?? "en-US";
 
     /// <summary>
@@ -52,7 +56,7 @@ public sealed record SpeechLanguagePlan(IReadOnlyList<string> PreferredLanguages
     /// </summary>
     public bool LiveWordsFitTheLanguage => PrimaryLanguage == "en";
 
-    public bool ParakeetCoversPrimaryLanguage => ParakeetMultilingualLanguages.Contains(PrimaryLanguage);
+    public bool ParakeetCoversPrimaryLanguage => ThaiVoice || ParakeetMultilingualLanguages.Contains(PrimaryLanguage);
 
     /// <summary>
     /// Commands go to the system speech engine only for a primary language the voice pack does not cover and the
@@ -67,6 +71,7 @@ public sealed record SpeechLanguagePlan(IReadOnlyList<string> PreferredLanguages
     /// </summary>
     public ParakeetModelChoice ParakeetChoice(bool hasV2Cached, bool hasV3Cached)
     {
+        if (ThaiVoice) return ParakeetModelChoice.ThaiZipformer;
         if (PrimaryLanguage != "en") return ParakeetModelChoice.MultilingualV3;
         if (hasV3Cached && !hasV2Cached) return ParakeetModelChoice.MultilingualV3;
         return ParakeetModelChoice.EnglishV2;

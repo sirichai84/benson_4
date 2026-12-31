@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Benson.Core.Audio;
 
 namespace Benson.Core.Models;
 
@@ -70,6 +71,7 @@ public sealed class AppSettings
     public bool HasCompletedOnboarding { get; set; } = false;
     /// <summary>Setup finished before the voice pack did; the download resumes after a relaunch.</summary>
     public bool VoicePackPendingFromSetup { get; set; } = false;
+    public SpeechLanguageChoice SpeechLanguage { get; set; } = SpeechLanguageChoice.Automatic;
     public PushToTalkTrigger PushToTalkTrigger { get; set; } = PushToTalkTrigger.Off;
     public PushToTalkMode PushToTalkMode { get; set; } = PushToTalkMode.Command;
     public bool EnableSystemAudioEar { get; set; } = false;
@@ -216,14 +218,6 @@ public static class BensonPaths
     public static string ModelsDirectory => Path.Combine(DataDirectory, "Models");
     public static string VoiceModelPath => Path.Combine(ModelsDirectory, "voice-model", "wespeaker_resnet34_lm.onnx");
     public static string SileroVadModelPath => Path.Combine(ModelsDirectory, "silero-vad", "silero_vad.onnx");
-    public static readonly string[] ParakeetRequiredFiles =
-    [
-        "encoder.int8.onnx",
-        "decoder.int8.onnx",
-        "joiner.int8.onnx",
-        "tokens.txt"
-    ];
-
     public static string ParakeetModelDirectoryFor(ParakeetModelChoice choice) =>
         Path.Combine(ModelsDirectory, choice.ArchiveDirectoryName());
 
@@ -236,7 +230,7 @@ public static class BensonPaths
         {
             string dir = ParakeetModelDirectoryFor(choice);
             if (!Directory.Exists(dir)) return false;
-            foreach (string file in ParakeetRequiredFiles)
+            foreach (string file in VoicePackFiles.For(choice).Select(f => f.Name))
             {
                 var fi = new FileInfo(Path.Combine(dir, file));
                 if (!fi.Exists || fi.Length == 0) return false;

@@ -140,6 +140,7 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
 
     // More settings expander
     private readonly WpfControls.CheckBox _chimesToggle;
+    private WpfControls.ComboBox? _speechLanguageCombo;
     private readonly WpfControls.ComboBox _pttTriggerCombo;
     private readonly WpfControls.Grid _pttModeRow;
     private readonly WpfControls.ComboBox _pttModeCombo;
@@ -814,6 +815,7 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
             if (_keepListeningCombo is { } keepCombo) SelectComboByTag(keepCombo, _appState.OpenMicMinutes);
             if (_personaCombo is { } personaCombo) SelectComboByTag(personaCombo, _appState.Persona);
             if (_callMeBox is { IsKeyboardFocusWithin: false } nameBox) nameBox.Text = _appState.CallMe;
+            if (_speechLanguageCombo is { } languageCombo) SelectComboByTag(languageCombo, _appState.SpeechLanguage);
             SelectComboByTag(_pttTriggerCombo, _appState.PushToTalkTrigger);
             _pttModeRow.Visibility = _appState.PushToTalkTrigger != PushToTalkTrigger.Off ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
             SelectComboByTag(_pttModeCombo, _appState.PushToTalkMode);
@@ -937,6 +939,13 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
                 ? $"Installing the voice pack ({pkName}, {pkSize})\u2026"
                 : _appState.ParakeetStatusNote;
             _speechStatusText.Foreground = WpfHelpers.TextSecondaryBrush;
+        }
+        else if (!needsPack && _appState.IsThaiSpeech)
+        {
+            _speechStatusText.Text = _appState.PushToTalkTrigger == PushToTalkTrigger.Off
+                ? "ภาษาไทย: เลือกปุ่ม Push-to-Talk ก่อน"
+                : $"ภาษาไทย: กดปุ่ม {_appState.PushToTalkTrigger.DisplayName()} ค้างแล้วพูด ($0 offline)";
+            _speechStatusText.Foreground = WpfHelpers.AccentGreenBrush;
         }
         else if (!needsPack)
         {
@@ -1929,6 +1938,13 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
         chimesToggle = chCb;
         chRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
         voiceBody.Children.Add(chRow);
+
+        var (languageRow, languageCb) = MakeLabeledCombo("Speech language",
+            Enum.GetValues<SpeechLanguageChoice>().Select(l => ((object)l, l == SpeechLanguageChoice.Thai ? "ไทย (กดปุ่มค้างพูด)" : "Automatic")),
+            v => { if (!_isSyncing) _appState.SpeechLanguage = (SpeechLanguageChoice)v; });
+        _speechLanguageCombo = languageCb;
+        languageRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
+        voiceBody.Children.Add(languageRow);
 
         var (pttRow, pttCb) = MakeLabeledCombo("Push-to-Talk", Enum.GetValues<PushToTalkTrigger>().Select(t => ((object)t, t.DisplayName())), v => { if (!_isSyncing) _appState.PushToTalkTrigger = (PushToTalkTrigger)v; });
         pttTriggerCombo = pttCb;

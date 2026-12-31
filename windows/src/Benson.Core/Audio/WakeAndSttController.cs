@@ -889,8 +889,19 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         }
     }
 
+    private void Tell(string note)
+    {
+        _appState.LiveStatusText = note;
+        _appState.AppendLog(note);
+    }
+
     private void StartManualCapture(bool asSteering)
     {
+        if (_appState.IsThaiSpeech)
+        {
+            Tell($"ภาษาไทย: กดปุ่ม {_appState.PushToTalkTrigger.DisplayName()} ค้างไว้แล้วพูด");
+            return;
+        }
         // A key or a click that starts it opens the microphone again.
         _appState.IsMuted = false;
         if (!_appState.IsWakeListeningEnabled)
@@ -927,6 +938,11 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         lock (_stateLock)
         {
             if (_capturedViaPushToTalk) return;
+        }
+        if (_appState.IsThaiSpeech && !_parakeet.IsModelDownloaded)
+        {
+            Tell("ยังไม่ได้ดาวน์โหลดโมเดลเสียงไทย (เปิด Settings แล้วกดดาวน์โหลด)");
+            return;
         }
 
         var mode = _appState.PushToTalkMode;
@@ -2183,6 +2199,9 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
 
     private void HandleTranscriptInternal(string fullText, bool isFinal)
     {
+        // In Thai the live words are nonsense from the English model. Nothing is woken, typed, scrolled or approved by them:
+        // a command is what the Thai voice pack hears while the key is held.
+        if (_appState.IsThaiSpeech) return;
         var lower = fullText.ToLowerInvariant();
         var previewWords = fullText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var preview = previewWords.Length <= 8
@@ -2954,7 +2973,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                 pcm = _ring.ReadRange(from, _ring.WriteCursor, _muteEndCursor);
             }
             // Without a speech engine for whole sentences, the live words are all there is.
-            string heard = await HearAgainAsync(pcm, token).ConfigureAwait(false) ?? live;
+            string heard = await HearAgainAsync(pcm, token).ConfigureAwait(false) ?? (_appState.IsThaiSpeech ? string.Empty : live);
             lock (_stateLock)
             {
                 // More was said in the meantime.
@@ -3175,6 +3194,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             : [];
         short[] heard = pcmSnapshot.Length > 0 ? pcmSnapshot : SnapshotCommandAudio();
         bool liveWordsFit = LiveWordsFit;
+        bool isThai = _appState.IsThaiSpeech;
         short[]? maybeSomebodyElse = null;
         bool tooQuiet = false;
         lock (_stateLock) _maybeOthers = null;
@@ -3413,7 +3433,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                                        !useSystemSpeech &&
                                        _parakeet.IsModelDownloaded &&
                                        pcmSnapshot.Length >= MinSpeechClipSamples &&
-                                       EarlybirdLocalStt.ShouldRefineWithParakeet(cachedEarlybirdUpdate, cmd, wakeWord, wasWakeCaptured);
+                                       (isThai || EarlybirdLocalStt.ShouldRefineWithParakeet(cachedEarlybirdUpdate, cmd, wakeWord, wasWakeCaptured));
 
             var refining = Task.Run(async () =>
             {
@@ -3452,7 +3472,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                     if (restartEb) BeginRecognitionSession(goesOn: true);
 
                     string resolvedCmd = cmd;
-                    if (finalUpdate is { Text.Length: > 0 })
+                    if (!isThai && finalUpdate is { Text.Length: > 0 })
                     {
                         var extracted = VoiceTurnPolicy.ExtractActiveCommand(finalUpdate.Text, wakeWord, wasWakeCaptured, capturedBaseline);
                         if (extracted.Length > 0) resolvedCmd = extracted;

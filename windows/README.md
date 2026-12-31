@@ -58,6 +58,18 @@
 | Mute the microphone while Benson is on | `Ctrl + Alt + M` | Any keys, or none |
 | Push-to-Talk | `Off` | `Right Ctrl + Alt`, `Right Alt`, `F13 / Copilot Key` |
 
+## Speaking Thai (first version)
+
+Settings → More settings → Voice & Audio → **Speech language: ไทย**, then get the voice pack (about 150 MB, once).
+Hold the Push-to-Talk key (Right Ctrl + Alt unless you pick another), say the command in Thai, and let go. Speech is
+written down on this computer.
+
+- Saying "Benson" to wake it, open mic follow-ups and the talk shortcut are off in Thai: hold the key.
+- At a question: "ยืนยัน" or "อนุญาต" allows, "ใช่" allows when nothing follows it, "ไม่" or "ยกเลิก" declines.
+- Thai buttons that send, delete or pay (ส่ง, ลบ, ชำระเงิน, โอน and others) ask first, as their English ones do.
+- Benson's spoken replies are not Thai voices.
+- The model's terms: [resources/LICENSES/ZIPFORMER-THAI-NOTICE.txt](resources/LICENSES/ZIPFORMER-THAI-NOTICE.txt).
+
 ## Build & Run (Windows 10/11)
 
 Requires [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) on Windows 10 (19041+) or Windows 11 to build from source. Prebuilt self-contained `win-x64` and `win-arm64` release zips (with `SHA256SUMS.txt`) are also attached on [GitHub Releases](https://github.com/kenveroworks/benson/releases/latest).

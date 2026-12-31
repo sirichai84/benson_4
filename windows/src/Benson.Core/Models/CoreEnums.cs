@@ -85,7 +85,17 @@ public enum STTProviderMode
 public enum ParakeetModelChoice
 {
     EnglishV2,
-    MultilingualV3
+    MultilingualV3,
+    /// <summary>Not a Parakeet model: a Zipformer trained on Thai, run by the same engine.</summary>
+    ThaiZipformer
+}
+
+/// <summary>The language the user speaks commands in. Automatic follows the computer's languages.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SpeechLanguageChoice
+{
+    Automatic,
+    Thai
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -275,6 +285,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "English (v2)",
         ParakeetModelChoice.MultilingualV3 => "Multilingual (v3)",
+        ParakeetModelChoice.ThaiZipformer => "ไทย (Zipformer)",
         _ => choice.ToString()
     };
 
@@ -282,6 +293,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "Parakeet v2",
         ParakeetModelChoice.MultilingualV3 => "Parakeet v3",
+        ParakeetModelChoice.ThaiZipformer => "Thai voice",
         _ => "Parakeet"
     };
 
@@ -289,6 +301,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         ParakeetModelChoice.MultilingualV3 => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        ParakeetModelChoice.ThaiZipformer => "sherpa-onnx-zipformer-thai-2024-06-20",
         _ => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
     };
 

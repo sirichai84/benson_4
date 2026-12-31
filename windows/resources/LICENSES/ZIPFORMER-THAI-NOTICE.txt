@@ -1,0 +1,9 @@
+Thai speech model (downloaded only when Thai is chosen in Settings; not part of the app)
+
+  Source:   https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20
+  Made by:  the icefall project (k2-fsa), a Zipformer transducer
+  License:  the model page is tagged Apache-2.0
+
+It was trained on GigaSpeech 2 (https://huggingface.co/datasets/speechcolab/gigaspeech2). Access to that data set is
+given for non-commercial research and education only, and its makers say they are not responsible for the license of
+models trained on it. Check this before distributing or selling a build that uses this model.

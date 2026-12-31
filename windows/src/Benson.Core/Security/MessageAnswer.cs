@@ -49,6 +49,7 @@ public readonly record struct MessageAnswer(MessageAnswerKind Kind, string Said 
         string? leaves = null)
     {
         string raw = heard ?? string.Empty;
+        if (ThaiSpeech.HasThai(raw)) return ReadThai(raw.Trim(), isHeldForMedia, yesNeedsName);
         bool isNamed = VoiceTurnPolicy.ExtractAfterWakeWord(raw, wakeWord, requireDirectAddress: true, lexicon) is not null;
         string said = WakeAndSttController.CleanRefinedTranscript(raw, wakeWord, capturedViaWakeWord: false);
         if (!said.Any(char.IsLetter) || (isHeldForMedia && !isNamed)) return new(MessageAnswerKind.NotForBenson);
@@ -86,12 +87,28 @@ public readonly record struct MessageAnswer(MessageAnswerKind Kind, string Said 
     }
 
     /// <summary>
+    /// The same for Thai, where only a whole yes or no is settled here. Anything longer goes to the model, and is never taken
+    /// as a yes.
+    /// </summary>
+    private static MessageAnswer ReadThai(string said, bool isHeldForMedia, bool yesNeedsName)
+    {
+        bool isNamed = said.Contains("เบนสัน", StringComparison.Ordinal);
+        if (isHeldForMedia && !isNamed) return new(MessageAnswerKind.NotForBenson);
+        if (ThaiSpeech.IsPlainNo(said)) return new(MessageAnswerKind.No);
+        if (ThaiSpeech.IsYes(said))
+            return new(!yesNeedsName || isNamed || ThaiSpeech.IsClearYes(said) ? MessageAnswerKind.Yes : MessageAnswerKind.NotForBenson);
+        return new(MessageAnswerKind.Words, said);
+    }
+
+    /// <summary>
     /// "Send it", "allow", "post that": a yes that tells Benson to go, which nobody starts another sentence with as they do
     /// with a plain "yes". It needs no long wait for what may follow.
     /// </summary>
     public static bool IsGoAhead(string? heard, string wakeWord, VoiceLexicon.Resolved lexicon, bool yesNeedsName = false) =>
         Read(heard, wakeWord, lexicon, yesNeedsName: yesNeedsName).Kind == MessageAnswerKind.Yes &&
-        VoiceTurnPolicy.MatchesAnyPhrase(heard, lexicon.ConfirmWords.Concat(["send", "post"]).ToHashSet(StringComparer.Ordinal));
+        (ThaiSpeech.HasThai(heard)
+            ? ThaiSpeech.IsClearYes(heard)
+            : VoiceTurnPolicy.MatchesAnyPhrase(heard, lexicon.ConfirmWords.Concat(["send", "post"]).ToHashSet(StringComparer.Ordinal)));
 
     /// <summary>The words in small letters, "don't" as "dont".</summary>
     private static List<string> Words(string? text) =>

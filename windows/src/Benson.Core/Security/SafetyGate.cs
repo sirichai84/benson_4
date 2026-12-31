@@ -1305,8 +1305,9 @@ public sealed class SafetyGate
                     {
                         return postRisk;
                     }
-                    bool matchedUnambiguous = UnambiguousDangerousUIPhrases.Any(p => ContainsWholePhrase(p, low));
-                    bool matchedShort = trimmed.Length <= 36 && ShortButtonDangerousWords.Any(w => ContainsWholePhrase(w, low));
+                    bool matchedUnambiguous = UnambiguousDangerousUIPhrases.Any(p => ContainsWholePhrase(p, low)) || ThaiLabels.IsUnambiguous(low);
+                    bool matchedShort = trimmed.Length <= 36 && ShortButtonDangerousWords.Any(w => ContainsWholePhrase(w, low)) ||
+                                        trimmed.Length <= 48 && ThaiLabels.IsRisky(low);
                     // A plain Send button after typing is about that message, wherever it is. The user's own words to an AI
                     // need no question.
                     bool isReply = effectiveOutbound.SendButton.Length > 0 && (effectiveOutbound.ConfirmSends || webTainted) && IsReplyButton(low);
@@ -1323,13 +1324,13 @@ public sealed class SafetyGate
                         if (!matchedUnambiguous &&
                             (effectiveOutbound.ConfirmSends || webTainted) &&
                             trimmed.Length <= 36 &&
-                            ContainsWholePhrase("send", low) &&
+                            (ContainsWholePhrase("send", low) || ThaiLabels.NamesSend(low)) &&
                             SendRiskIfMessaging(effectiveDisplayApp, effectiveProc, effectiveOutbound, webTainted) is { } sendClickRisk)
                         {
                             return sendClickRisk;
                         }
                         bool isGuardedSend = effectiveOutbound.ConfirmSends &&
-                                             ContainsWholePhrase("send", low) &&
+                                             (ContainsWholePhrase("send", low) || ThaiLabels.NamesSend(low)) &&
                                              IsMessagingContext(effectiveDisplayApp, effectiveProc, effectiveOutbound);
                         return new SafetyRisk(
                             webTainted
@@ -1384,11 +1385,11 @@ public sealed class SafetyGate
                     var trimmed = (c ?? string.Empty).Trim();
                     if (trimmed.Length == 0) continue;
                     var low = StripFormatChars(trimmed).ToLowerInvariant();
-                    bool matchedUnambiguous = UnambiguousDangerousUIPhrases.Any(p => ContainsWholePhrase(p, low));
-                    bool matchedShort = trimmed.Length <= 48 && ShortButtonDangerousWords.Any(w => ContainsWholePhrase(w, low));
+                    bool matchedUnambiguous = UnambiguousDangerousUIPhrases.Any(p => ContainsWholePhrase(p, low)) || ThaiLabels.IsUnambiguous(low);
+                    bool matchedShort = trimmed.Length <= 48 && (ShortButtonDangerousWords.Any(w => ContainsWholePhrase(w, low)) || ThaiLabels.IsRisky(low));
                     if (!matchedUnambiguous &&
                         (effectiveOutbound.ConfirmSends || webTainted) &&
-                        ContainsWholePhrase("send", low) &&
+                        (ContainsWholePhrase("send", low) || ThaiLabels.NamesSend(low)) &&
                         SendRiskIfMessaging(effectiveDisplayApp, effectiveProc, effectiveOutbound, webTainted) is { } sendMenuRisk)
                     {
                         return sendMenuRisk;
@@ -1757,6 +1758,7 @@ public sealed class SafetyGate
     /// </summary>
     private static bool IsPlainSendButton(string lowLabel)
     {
+        if (ThaiLabels.IsPlainSend(lowLabel)) return true;
         var words = SubmitPolicy.Words(lowLabel, keepDigits: false);
         return words.Count is > 0 and <= 4 &&
                words.Any(w => w is "send" or "submit" or "post" or "reply" or "ask") &&
@@ -1767,6 +1769,7 @@ public sealed class SafetyGate
     /// <summary>"Post", "Post reply", "Tweet": publishes what was typed.</summary>
     internal static bool IsPostButton(string lowLabel)
     {
+        if (ThaiLabels.IsPost(lowLabel)) return true;
         var words = SubmitPolicy.Words(lowLabel, keepDigits: false);
         return words.Any(w => w is "post" or "tweet" or "publish") &&
                words.All(w => w is "post" or "tweet" or "publish" or "reply" or "comment" or "all" or "now" or "button" or "it");
@@ -1775,6 +1778,7 @@ public sealed class SafetyGate
     /// <summary>"Reply", "Comment", "Reply all". It sends what stands in the field, and with nothing there it opens one.</summary>
     internal static bool IsReplyButton(string lowLabel)
     {
+        if (ThaiLabels.IsReply(lowLabel)) return true;
         var words = SubmitPolicy.Words(lowLabel, keepDigits: false);
         return words.Any(w => w is "reply" or "comment") && words.All(w => w is "reply" or "comment" or "all" or "now" or "button");
     }
