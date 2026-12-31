@@ -52,11 +52,26 @@ jobs:
           dotnet-version: 9.0.x
 
       - name: Unit tests (Linux app)
-        run: dotnet test src/Benson.Linux.Tests/Benson.Linux.Tests.csproj -c Release --verbosity normal
+        run: dotnet test src/Benson.Linux.Tests/Benson.Linux.Tests.csproj -c Release --verbosity normal --logger trx --blame-hang-timeout 5m
 
       # The shared core runs on Linux here, so its suite runs on Linux too (case-sensitive paths and all).
       - name: Unit tests (shared core)
-        run: dotnet test ../windows/src/Benson.Tests/Benson.Tests.csproj -c Release --verbosity normal
+        run: dotnet test ../windows/src/Benson.Tests/Benson.Tests.csproj -c Release --verbosity normal --logger trx --blame-hang-timeout 5m
+
+      # The log of a run cannot be read from everywhere; its annotations can.
+      - name: Name the tests that failed
+        if: failure()
+        shell: pwsh
+        working-directory: .
+        run: |
+          foreach ($file in Get-ChildItem -Path . -Recurse -Filter *.trx) {
+            [xml]$trx = Get-Content $file.FullName -Encoding UTF8
+            $failed = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -ne 'Passed' -and $_.outcome -ne 'NotExecuted' })
+            $lines = $failed | ForEach-Object { "$($_.testName): $($_.Output.ErrorInfo.Message)" -replace "`r?`n", " | " }
+            $text = "$($failed.Count) failed`n" + (($lines | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } }) -join "`n")
+            if ($text.Length -gt 60000) { $text = $text.Substring(0, 60000) }
+            Write-Host ("::error title=Failed tests::" + $text.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A"))
+          }
 
       - name: Publish self-contained linux-x64
         run: ./scripts/build.sh linux-x64 --skip-tests

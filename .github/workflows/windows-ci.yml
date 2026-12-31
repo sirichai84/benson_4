@@ -49,7 +49,22 @@ jobs:
         run: dotnet build Benson.sln -c Release --no-restore
 
       - name: Run unit tests
-        run: dotnet test src/Benson.Tests/Benson.Tests.csproj -c Release --no-build --verbosity normal
+        run: dotnet test src/Benson.Tests/Benson.Tests.csproj -c Release --no-build --verbosity normal --logger trx --blame-hang-timeout 5m
+
+      # The log of a run cannot be read from everywhere; its annotations can.
+      - name: Name the tests that failed
+        if: failure()
+        shell: pwsh
+        working-directory: .
+        run: |
+          foreach ($file in Get-ChildItem -Path . -Recurse -Filter *.trx) {
+            [xml]$trx = Get-Content $file.FullName -Encoding UTF8
+            $failed = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -ne 'Passed' -and $_.outcome -ne 'NotExecuted' })
+            $lines = $failed | ForEach-Object { "$($_.testName): $($_.Output.ErrorInfo.Message)" -replace "`r?`n", " | " }
+            $text = "$($failed.Count) failed`n" + (($lines | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } }) -join "`n")
+            if ($text.Length -gt 60000) { $text = $text.Substring(0, 60000) }
+            Write-Host ("::error title=Failed tests::" + $text.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A"))
+          }
 
       - name: Build optional Darian TTS helpers (pinned commit, manual dispatch only)
         if: github.event_name == 'workflow_dispatch' && inputs.darian_commit_sha != ''
