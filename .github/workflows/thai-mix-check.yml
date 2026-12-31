@@ -1,4 +1,4 @@
-# Temporary: looks at a second model before it is measured. Removed once the result is in.
+# Temporary: measures voice models on Thai sentences with English words in them. Removed once the result is in.
 name: Measure Thai with English words
 on:
   push:
@@ -9,39 +9,160 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install onnx onnxruntime
-      - name: Look
+      - run: python -m pip install sherpa-onnx==1.13.8 onnxruntime edge-tts numpy soundfile
+      - name: Measure
         run: |
-          mkdir -p "$RUNNER_TEMP/w" && cat > "$RUNNER_TEMP/w/look.py" <<'PY'
-          import json, os, urllib.request, hashlib, onnx
-          def get(u): return urllib.request.urlopen(u, timeout=600).read()
-          def note(title, text):
-              print(f"=== {title}\n{text}")
-              print(f"::notice title={title}::" + text[:60000].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
-          repo = "iapp/OpenThai2.1-ASR-Edge-20261205"
-          info = json.loads(get(f"https://huggingface.co/api/models/{repo}?blobs=true"))
-          sha = info["sha"]
-          note("Repo", sha + "\n" + "\n".join(f"{s['rfilename']} {s.get('size')} {(s.get('lfs') or {}).get('sha256','')}" for s in info["siblings"]))
-          base = f"https://huggingface.co/{repo}/resolve/{sha}/"
-          names = [s["rfilename"] for s in info["siblings"]]
-          out = os.environ["RUNNER_TEMP"] + "/data"
-          for n in names:
-              if n.startswith("onnx/") or n in ("LICENSE", "NOTICE"):
-                  p = os.path.join(out, n); os.makedirs(os.path.dirname(p), exist_ok=True)
-                  open(p, "wb").write(get(base + n))
-          for n in names:
-              p = os.path.join(out, n)
-              if n.endswith(".onnx"):
-                  m = onnx.load(p, load_external_data=False)
-                  def shape(v): return f"{v.name}:{v.type.tensor_type.elem_type}[" + ",".join(d.dim_param or str(d.dim_value) for d in v.type.tensor_type.shape.dim) + "]"
-                  note(n.replace("/", "_"), "in " + " ".join(map(shape, m.graph.input)) + "\nout " + " ".join(map(shape, m.graph.output)) + "\nmeta " + str({x.key: x.value[:200] for x in m.metadata_props}))
-              elif n.startswith("onnx/") or n in ("LICENSE",):
-                  if os.path.getsize(p) < 100000:
-                      note(n.replace("/", "_"), open(p, encoding="utf-8", errors="replace").read())
+          mkdir -p "$RUNNER_TEMP/w" && cat > "$RUNNER_TEMP/w/measure.py" <<'PY'
+          import asyncio, hashlib, json, os, re, time, unicodedata, urllib.request
+          import numpy as np, soundfile as sf, sherpa_onnx, edge_tts, onnxruntime as ort
+          D = os.environ["RUNNER_TEMP"] + "/data"; os.makedirs(D, exist_ok=True)
+
+          def fetch(url, name, sha=None):
+              p = f"{D}/{name}"; urllib.request.urlretrieve(url, p)
+              got = hashlib.sha256(open(p, "rb").read()).hexdigest()
+              print(name, os.path.getsize(p), got)
+              assert sha is None or got == sha, name
+              return p
+
+          Z = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/"
+          zf = [fetch(Z + f, os.path.basename(f)) for f in ("exp/encoder-epoch-12-avg-5.int8.onnx", "exp/decoder-epoch-12-avg-5.onnx", "exp/joiner-epoch-12-avg-5.int8.onnx", "data/lang_bpe_2000/tokens.txt")]
+          O = "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205/resolve/3791e157165e9f72d1c7010858de5228203be860/onnx/"
+          ctc = fetch(O + "ctc.onnx", "ctc.onnx", "3b61b8990762649bc0a1fe91645f5d28238d7ca7f71d2eb9a823bd02c19b91e3")
+          spm = fetch(O + "tokenizer.model", "tokenizer.model", "c822212df292d1f21ed12733a45e5c6dc646e9cb566026f88f47ec7827b6f3a6")
+          front = fetch(O + "frontend.npz", "frontend.npz")
+
+          # sentencepiece's model file is a protobuf: field 1 repeats, each with the piece in its own field 1.
+          def varint(b, i):
+              n = s = 0
+              while True:
+                  n |= (b[i] & 127) << s; i += 1; s += 7
+                  if b[i - 1] < 128: return n, i
+          def fields(b):
+              i = 0
+              while i < len(b):
+                  key, i = varint(b, i)
+                  if key & 7 == 2:
+                      n, i = varint(b, i); yield key >> 3, b[i:i + n]; i += n
+                  elif key & 7 == 0: _, i = varint(b, i)
+                  elif key & 7 == 5: i += 4
+                  else: i += 8
+          pieces = [dict(fields(v))[1].decode() for k, v in fields(open(spm, "rb").read()) if k == 1]
+          open(f"{D}/ctc-tokens.txt", "w", encoding="utf-8").write("".join(f"{p} {i}\n" for i, p in enumerate(pieces)) + f"<blk> {len(pieces)}\n")
+
+          # sherpa-onnx wants to be told what the model is: entries appended to the file as ModelProto.metadata_props (14).
+          def enc(n):
+              out = b""
+              while n > 127: out += bytes([n & 127 | 128]); n >>= 7
+              return out + bytes([n])
+          def part(field, data): return enc(field << 3 | 2) + enc(len(data)) + data
+          meta = {"vocab_size": str(len(pieces) + 1), "subsampling_factor": "8", "normalize_type": "per_feature", "model_type": "EncDecCTCModelBPE"}
+          with open(ctc, "ab") as f:
+              for k, v in meta.items(): f.write(part(14, part(1, k.encode()) + part(2, v.encode())))
+
+          SAY = [
+            ("เปิด Chrome ให้หน่อย", ["chrome"], ["เปิด"]),
+            ("เปิดโปรแกรม Visual Studio Code", ["visual studio code"], ["เปิด"]),
+            ("ส่ง email หาทีม marketing", ["email", "marketing"], ["ส่ง", "ทีม"]),
+            ("ค้นหา cybersecurity framework ใน Google", ["cybersecurity", "framework", "google"], ["ค้นหา"]),
+            ("สร้าง folder ใหม่ชื่อ project", ["folder", "project"], ["สร้าง", "ใหม่"]),
+            ("เปิดไฟล์ Excel ล่าสุด", ["excel"], ["เปิด", "ล่าสุด"]),
+            ("ช่วยสรุป meeting ใน Teams", ["meeting", "teams"], ["สรุป"]),
+            ("copy ข้อความนี้ไปวางใน Notepad", ["copy", "notepad"], ["ข้อความ", "วาง"]),
+            ("เปิด YouTube แล้ว search คำว่า machine learning", ["youtube", "search", "machine learning"], ["เปิด", "คำว่า"]),
+            ("ปิด tab นี้", ["tab"], ["ปิด"]),
+            ("ช่วย push code ขึ้น GitHub", ["push", "code", "github"], ["ช่วย", "ขึ้น"]),
+            ("เปิด PowerPoint แล้วสร้าง slide ใหม่", ["powerpoint", "slide"], ["สร้าง", "ใหม่"]),
+            ("เปิด browser แล้วเข้า internet", ["browser", "internet"], ["เปิด", "เข้า"]),
+            ("ย่อ window นี้ลง", ["window"], ["ย่อ"]),
+            ("เปิด calculator ให้หน่อย", ["calculator"], ["เปิด"]),
+            ("สำรอง database ก่อนนะ", ["database"], ["สำรอง", "ก่อน"]),
+            ("เปิด command ในเครื่อง", ["command"], ["เปิด", "เครื่อง"]),
+            ("เข้าเว็บ google.com", ["google.com|google dot com|googleจุดcom"], ["เข้า", "เว็บ"]),
+            ("เปิดไฟล์ report.pdf", ["report", "pdf"], ["เปิด", "ไฟล์"]),
+            ("บันทึกเป็นไฟล์ .docx", ["docx"], ["บันทึก"]),
+            ("แก้ไฟล์ readme.md", ["readme", "md"], ["แก้", "ไฟล์"]),
+            ("แปลงรูป .jpg เป็น .png", ["jpg", "png"], ["แปลง", "รูป"]),
+            ("แปลงไฟล์ .wav เป็น mp3", ["wav", "mp3"], ["แปลง", "ไฟล์"]),
+            ("เปิดวิดีโอ mp4 ตัวล่าสุด", ["mp4"], ["วิดีโอ", "ล่าสุด"]),
+            ("กดเมนู File แล้วเลือก Save As", ["file", "save as"], ["เมนู", "เลือก"]),
+            ("คลิกปุ่ม Submit", ["submit"], ["คลิก", "ปุ่ม"]),
+            ("เลื่อนลงอีกหน่อย", [], ["เลื่อนลง"]),
+            ("คัดลอกทั้งหมด", [], ["คัดลอก", "ทั้งหมด"]),
+            ("เปิดเครื่องคิดเลข", [], ["เปิด", "เครื่องคิดเลข"]),
+            ("วันนี้มีนัดประชุมกี่โมง", [], ["วันนี้", "ประชุม"]),
+            ("จุดประสงค์ของการประชุมคืออะไร", [], ["จุดประสงค์", "ประชุม"]),
+            ("ช่วยเปิดไฟล์งานเมื่อวานให้ที", [], ["เปิดไฟล์", "เมื่อวาน"]),
+          ]
+          VOICES = ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"]
+
+          async def make(text, voice, path):
+              for attempt in range(4):
+                  try:
+                      await edge_tts.Communicate(text, voice).save(path); return
+                  except Exception:
+                      if attempt == 3: raise
+                      await asyncio.sleep(5)
+
+          clips = []
+          for v in VOICES:
+              for i, (text, eng, thai) in enumerate(SAY):
+                  p = f"{D}/{v}-{i}.mp3"; asyncio.run(make(text, v, p))
+                  a, sr = sf.read(p, dtype="float32")
+                  n = int(len(a) * 16000 / sr)
+                  # to 16 kHz as the app hears it: low pass, then linear interpolation
+                  spec = np.fft.rfft(a); spec[np.fft.rfftfreq(len(a), 1 / sr) > 7600] = 0
+                  a = np.interp(np.arange(n) * sr / 16000, np.arange(len(a)), np.fft.irfft(spec, len(a))).astype("float32")
+                  clips.append((a, text, eng, thai))
+          rng = np.random.default_rng(1)
+          noisy = [((a + rng.standard_normal(len(a)).astype("float32") * float(np.sqrt(np.mean(a**2)) / 10)), t, e, th) for a, t, e, th in clips]
+
+          def flat(s): return re.sub(r"[\s,!\?\-]+", "", unicodedata.normalize("NFC", s.lower().replace("\u0e4d\u0e32", "\u0e33"))).strip(".")
+
+          def score(hear, name):
+              rows = []
+              for label, group in (("clean", clips), ("noise20dB", noisy)):
+                  eng_ok = eng_all = thai_ok = thai_all = whole = 0; secs = audio = 0.0
+                  for k, (a, text, eng, thai) in enumerate(group):
+                      t = time.time(); got = hear(a).strip(); secs += time.time() - t; audio += len(a) / 16000
+                      g = flat(got)
+                      e = sum(any(flat(x) in g for x in w.split("|")) for w in eng); h = sum(flat(w) in g for w in thai)
+                      eng_ok += e; eng_all += len(eng); thai_ok += h; thai_all += len(thai); whole += (e == len(eng) and h == len(thai))
+                      if label == "clean": rows.append(f"{'F' if k < len(SAY) else 'M'} {text} => {got}")
+                  rows.append(f"[{label}] English words {eng_ok}/{eng_all}, Thai words {thai_ok}/{thai_all}, whole sentences {whole}/{len(group)}, real-time factor {secs/audio:.3f}")
+              body = "\n".join(rows); half = len(rows) // 2
+              print(f"=== {name}\n{body}")
+              for n, chunk in (("1", rows[:len(SAY)]), ("2", rows[len(SAY):])):
+                  print(f"::notice title={name} ({n})::" + "\n".join(chunk).replace("%", "%25").replace("\n", "%0A"))
+
+          def sherpa(rec):
+              def hear(a):
+                  s = rec.create_stream(); s.accept_waveform(16000, a); rec.decode_stream(s); return s.result.text
+              return hear
+
+          score(sherpa(sherpa_onnx.OfflineRecognizer.from_transducer(encoder=zf[0], decoder=zf[1], joiner=zf[2], tokens=zf[3], num_threads=4)), "Zipformer now")
+          score(sherpa(sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=ctc, tokens=f"{D}/ctc-tokens.txt", num_threads=4, feature_dim=80)), "OpenThai CTC through sherpa-onnx")
+
+          # The same graph with the model's own features, to see what sherpa-onnx's features cost.
+          fz = np.load(front); w = np.zeros(512, "float32"); w[56:456] = fz["window"]; fb = fz["fb"].astype("float32")
+          so = ort.SessionOptions(); so.intra_op_num_threads = 4
+          sess = ort.InferenceSession(ctc, so)
+          def own(x):
+              frames = len(x) // 160 + 1
+              x = np.concatenate([x[:1], x[1:] - 0.97 * x[:-1]]); x = np.pad(x, (256, 256), mode="reflect")
+              spec = np.fft.rfft(np.lib.stride_tricks.sliding_window_view(x, 512)[::160] * w, axis=1)
+              mel = np.log((np.abs(spec) ** 2).astype("float32") @ fb.T + 5.960464477539063e-08)[:frames]
+              mel = (mel - mel.mean(0)) / (np.sqrt(((mel - mel.mean(0)) ** 2).sum(0) / max(len(mel) - 1, 1)) + 1e-5)
+              lp = sess.run(None, {"audio_signal": mel.T[None].astype("float32"), "length": np.array([frames], "int64")})[0][0]
+              ids, last = [], -1
+              for t in lp.argmax(-1):
+                  if t != last and t != len(pieces): ids.append(t)
+                  last = t
+              return "".join(pieces[i] for i in ids if not pieces[i].startswith("<")).replace("\u2581", " ")
+          score(own, "OpenThai CTC own features")
           PY
-          python -I "$RUNNER_TEMP/w/look.py"
+          python -I "$RUNNER_TEMP/w/measure.py"
