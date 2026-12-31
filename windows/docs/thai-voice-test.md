@@ -2,7 +2,7 @@
 
 ## เตรียม
 
-1. ดาวน์โหลดไฟล์ `Benson-win-x64` จากหน้า Actions ของ repo (รอบ "CI (Windows)" ล่าสุดของ branch ที่มีเครื่องหมายผ่าน) แตก zip แล้วเปิด `Benson.exe`
+1. ดาวน์โหลด `Benson-thai-preview-1-win-x64.zip` จากหน้า Releases ของ repo แตก zip แล้วเปิด `Benson.exe`
    ไฟล์นี้ยังไม่ได้เซ็นรับรอง Windows อาจเตือนก่อนเปิด
 2. Settings → More settings → Voice & Audio → Speech language: **ไทย** แล้วกดดาวน์โหลดโมเดล (ประมาณ 150 MB ครั้งเดียว)
 3. ปิด Update automatically ไว้ ไม่เช่นนั้นอาจถูกแทนด้วยรุ่นต้นทางที่ไม่มีภาษาไทย
