@@ -1,4 +1,4 @@
-# Temporary: measures voice models on Thai sentences with English words in them. Removed once the result is in.
+# Temporary: looks at a second model before it is measured. Removed once the result is in.
 name: Measure Thai with English words
 on:
   push:
@@ -9,147 +9,39 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Tools
-        run: python -m pip install sherpa-onnx==1.13.8 edge-tts numpy soundfile
-      - name: Models
+      - run: python -m pip install onnx onnxruntime
+      - name: Look
         run: |
-          set -e
-          mkdir -p "$RUNNER_TEMP/m/zip" && cd "$RUNNER_TEMP/m"
-          Z=https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9
-          for f in exp/encoder-epoch-12-avg-5.int8.onnx exp/decoder-epoch-12-avg-5.onnx exp/joiner-epoch-12-avg-5.int8.onnx data/lang_bpe_2000/tokens.txt; do
-            curl -sSfL -o "zip/$(basename $f)" "$Z/$f"
-          done
-          R=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
-          for n in sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25 sherpa-onnx-rumble-2-flash-int8-2026-12-04; do
-            curl -sSfL -o $n.tar.bz2 "$R/$n.tar.bz2" && tar xjf $n.tar.bz2 && rm $n.tar.bz2 || echo "::warning::$n not fetched"
-          done
-      - name: Where the same files can be had at a fixed commit
-        run: |
-          python - <<'PY'
-          import json, urllib.request, hashlib, os
-          def get(u): return json.load(urllib.request.urlopen(u, timeout=60))
-          out = []
-          root = os.environ["RUNNER_TEMP"] + "/m"
-          for author in ("csukuangfj2", "csukuangfj", "k2-fsa"):
-              for q in ("qwen3-asr-0.6B-int8", "rumble-2-flash-int8"):
-                  try:
-                      for m in get(f"https://huggingface.co/api/models?author={author}&search={q}"):
-                          info = get(f"https://huggingface.co/api/models/{m['id']}?blobs=true")
-                          files = [(s["rfilename"], s.get("size"), (s.get("lfs") or {}).get("sha256", "")) for s in info["siblings"] if not s["rfilename"].startswith("test_wavs")]
-                          out.append(f"REPO {m['id']} @ {info['sha']}")
-                          out += [f"  {n} {z} {h}" for n, z, h in files]
-                  except Exception as e:
-                      out.append(f"{author} {q}: {e}")
-          for d in sorted(os.listdir(root)):
-              if d == "zip": continue
-              for base, _, names in os.walk(os.path.join(root, d)):
-                  if "test_wavs" in base: continue
-                  for n in sorted(names):
-                      p = os.path.join(base, n)
-                      h = hashlib.sha256()
-                      with open(p, "rb") as f:
-                          for b in iter(lambda: f.read(1 << 20), b""): h.update(b)
-                      out.append(f"LOCAL {os.path.relpath(p, root)} {os.path.getsize(p)} {h.hexdigest()}")
-          text = "\n".join(out)
-          print(text)
-          print("::notice title=Files::" + text[:60000].replace("%", "%25").replace("\n", "%0A"))
+          mkdir -p "$RUNNER_TEMP/w" && cat > "$RUNNER_TEMP/w/look.py" <<'PY'
+          import json, os, urllib.request, hashlib, onnx
+          def get(u): return urllib.request.urlopen(u, timeout=600).read()
+          def note(title, text):
+              print(f"=== {title}\n{text}")
+              print(f"::notice title={title}::" + text[:60000].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          repo = "iapp/OpenThai2.1-ASR-Edge-20261205"
+          info = json.loads(get(f"https://huggingface.co/api/models/{repo}?blobs=true"))
+          sha = info["sha"]
+          note("Repo", sha + "\n" + "\n".join(f"{s['rfilename']} {s.get('size')} {(s.get('lfs') or {}).get('sha256','')}" for s in info["siblings"]))
+          base = f"https://huggingface.co/{repo}/resolve/{sha}/"
+          names = [s["rfilename"] for s in info["siblings"]]
+          out = os.environ["RUNNER_TEMP"] + "/data"
+          for n in names:
+              if n.startswith("onnx/") or n in ("LICENSE", "NOTICE"):
+                  p = os.path.join(out, n); os.makedirs(os.path.dirname(p), exist_ok=True)
+                  open(p, "wb").write(get(base + n))
+          for n in names:
+              p = os.path.join(out, n)
+              if n.endswith(".onnx"):
+                  m = onnx.load(p, load_external_data=False)
+                  def shape(v): return f"{v.name}:{v.type.tensor_type.elem_type}[" + ",".join(d.dim_param or str(d.dim_value) for d in v.type.tensor_type.shape.dim) + "]"
+                  note(n.replace("/", "_"), "in " + " ".join(map(shape, m.graph.input)) + "\nout " + " ".join(map(shape, m.graph.output)) + "\nmeta " + str({x.key: x.value[:200] for x in m.metadata_props}))
+              elif n.startswith("onnx/") or n in ("LICENSE",):
+                  if os.path.getsize(p) < 100000:
+                      note(n.replace("/", "_"), open(p, encoding="utf-8", errors="replace").read())
           PY
-      - name: Measure
-        run: |
-          cat > "$RUNNER_TEMP/measure.py" <<'PY'
-          import asyncio, inspect, os, re, time, unicodedata
-          import numpy as np, soundfile as sf, sherpa_onnx, edge_tts
-
-          # (sentence, English words that must come out in English, Thai words that must be there)
-          SAY = [
-            ("เปิด Chrome ให้หน่อย", ["chrome"], ["เปิด"]),
-            ("เปิดโปรแกรม Visual Studio Code", ["visual studio code"], ["เปิด"]),
-            ("ส่ง email หาทีม marketing", ["email", "marketing"], ["ส่ง", "ทีม"]),
-            ("ค้นหา cybersecurity framework ใน Google", ["cybersecurity", "framework", "google"], ["ค้นหา"]),
-            ("สร้าง folder ใหม่ชื่อ project", ["folder", "project"], ["สร้าง", "ใหม่"]),
-            ("เปิดไฟล์ Excel ล่าสุด", ["excel"], ["เปิด", "ล่าสุด"]),
-            ("ช่วยสรุป meeting ใน Teams", ["meeting", "teams"], ["สรุป"]),
-            ("copy ข้อความนี้ไปวางใน Notepad", ["copy", "notepad"], ["ข้อความ", "วาง"]),
-            ("เปิด YouTube แล้ว search คำว่า machine learning", ["youtube", "search", "machine learning"], ["เปิด", "คำว่า"]),
-            ("ปิด tab นี้", ["tab"], ["ปิด"]),
-            ("ช่วย push code ขึ้น GitHub", ["push", "code", "github"], ["ช่วย", "ขึ้น"]),
-            ("เปิด PowerPoint แล้วสร้าง slide ใหม่", ["powerpoint", "slide"], ["สร้าง", "ใหม่"]),
-            ("เลื่อนลงอีกหน่อย", [], ["เลื่อนลง"]),
-            ("คัดลอกทั้งหมด", [], ["คัดลอก", "ทั้งหมด"]),
-            ("เปิดเครื่องคิดเลข", [], ["เปิด", "เครื่องคิดเลข"]),
-            ("วันนี้มีนัดประชุมกี่โมง", [], ["วันนี้", "ประชุม"]),
-          ]
-          VOICES = ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"]
-          HOT = "Chrome,Visual Studio Code,Excel,Teams,Notepad,YouTube,GitHub,PowerPoint,Outlook,LINE,Google,email,folder,tab"
-
-          async def make(text, voice, path):
-              for attempt in range(4):
-                  try:
-                      await edge_tts.Communicate(text, voice).save(path); return
-                  except Exception:
-                      if attempt == 3: raise
-                      await asyncio.sleep(5)
-
-          clips = []
-          for v in VOICES:
-              for i, (text, eng, thai) in enumerate(SAY):
-                  p = f"{os.environ['RUNNER_TEMP']}/{v}-{i}.mp3"
-                  asyncio.run(make(text, v, p))
-                  a, sr = sf.read(p, dtype="float32")
-                  clips.append((a, sr, text, eng, thai))
-          rng = np.random.default_rng(1)
-          noisy = [((a + rng.standard_normal(len(a)).astype("float32") * float(np.sqrt(np.mean(a**2)) / 10)), sr, t, e, th) for a, sr, t, e, th in clips]
-
-          def flat(s): return re.sub(r"[\s\.,!\?\-]+", "", unicodedata.normalize("NFC", s.lower().replace("\u0e4d\u0e32", "\u0e33")))
-
-          def score(rec, name):
-              rows = []
-              for label, group in (("clean", clips), ("noise20dB", noisy)):
-                  eng_ok = eng_all = thai_ok = thai_all = whole = 0
-                  secs = audio = 0.0
-                  for k, (a, sr, text, eng, thai) in enumerate(group):
-                      s = rec.create_stream(); s.accept_waveform(sr, a)
-                      t = time.time(); rec.decode_stream(s); secs += time.time() - t; audio += len(a) / sr
-                      got = s.result.text.strip(); g = flat(got)
-                      e = sum(flat(w) in g for w in eng); h = sum(flat(w) in g for w in thai)
-                      eng_ok += e; eng_all += len(eng); thai_ok += h; thai_all += len(thai)
-                      whole += (e == len(eng) and h == len(thai))
-                      if label == "clean" and k < len(SAY): rows.append(f"{text} => {got}")
-                  rows.append(f"[{label}] English words {eng_ok}/{eng_all}, Thai words {thai_ok}/{thai_all}, whole sentences {whole}/{len(group)}, real-time factor {secs/audio:.2f}")
-              body = "\n".join(rows)
-              print(f"=== {name}\n{body}")
-              print(f"::notice title={name}::" + body.replace("%", "%25").replace("\n", "%0A"))
-
-          m = os.environ["RUNNER_TEMP"] + "/m"
-          z = m + "/zip"
-          def zipformer():
-              return sherpa_onnx.OfflineRecognizer.from_transducer(
-                  encoder=f"{z}/encoder-epoch-12-avg-5.int8.onnx", decoder=f"{z}/decoder-epoch-12-avg-5.onnx",
-                  joiner=f"{z}/joiner-epoch-12-avg-5.int8.onnx", tokens=f"{z}/tokens.txt", num_threads=4)
-
-          def qwen(folder, **extra):
-              d = f"{m}/{folder}"
-              return sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
-                  conv_frontend=f"{d}/conv_frontend.onnx", encoder=f"{d}/encoder.int8.onnx",
-                  decoder=f"{d}/decoder.int8.onnx", tokenizer=f"{d}/tokenizer", num_threads=4, **extra)
-
-          params = inspect.signature(sherpa_onnx.OfflineRecognizer.from_qwen3_asr).parameters
-          print("::notice title=Qwen3 options::" + ", ".join(params))
-          Q, R = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25", "sherpa-onnx-rumble-2-flash-int8-2026-12-04"
-          runs = [("Zipformer (now)", zipformer), ("Qwen3-ASR 0.6B", lambda: qwen(Q))]
-          if "hotwords" in params: runs.append(("Qwen3-ASR 0.6B with app names", lambda: qwen(Q, hotwords=HOT)))
-          runs.append(("Rumble-2-Flash", lambda: qwen(R)))
-          for name, load in runs:
-              try:
-                  t = time.time(); rec = load(); print(f"{name} loaded in {time.time()-t:.1f}s")
-                  score(rec, name)
-                  del rec
-              except Exception as e:
-                  print(f"::warning title={name}::{type(e).__name__}: {e}")
-          PY
-          python -I "$RUNNER_TEMP/measure.py"
+          python -I "$RUNNER_TEMP/w/look.py"
