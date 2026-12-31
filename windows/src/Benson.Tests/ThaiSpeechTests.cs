@@ -267,6 +267,94 @@ public sealed class ThaiSpeechTests
         Assert.That(ears.Heard[0].Command, Is.EqualTo("เปิด Chrome"));
     }
 
+    // What the voice packs wrote for these words when they were measured, and the English they stand for.
+    [TestCase("เปิดโครมให้หน่อย", "เปิด Chrome ให้หน่อย")]
+    [TestCase("เปิดโปรแกรมวิชาสตูดิโอโค้ด", "เปิดโปรแกรม Visual Studio Code")]
+    [TestCase("เปิดไฟล์เอ็กซ์เซลล่าสุด", "เปิดไฟล์ Excel ล่าสุด")]
+    [TestCase("ช่วยพุชขึ้นกิตฮับ", "ช่วยพุชขึ้น GitHub")]
+    [TestCase("เปิดไฟล์รีพอร์ตดอทพีดีเอฟ", "เปิดไฟล์รีพอร์ต.pdf")]
+    [TestCase("เข้าเว็บกูเกิลดอตคอม", "เข้าเว็บ Google.com")]
+    [TestCase("บันทึกเป็นจุดเอ็มดี", "บันทึกเป็น.md")]
+    [TestCase("แปลงเป็นพีเอ็นจี", "แปลงเป็น PNG")]
+    public void EnglishNamesComeBackInEnglishLetters(string heard, string meant) =>
+        Assert.That(new ThaiWords().Apply(heard), Is.EqualTo(meant));
+
+    // Ordinary Thai that looks a little like a listed word, a word for what to do, or an ending with no dot before it.
+    [TestCase("จุดประสงค์ของการประชุมคืออะไร")]
+    [TestCase("จุดคอมพิวเตอร์อยู่ตรงไหน")]
+    [TestCase("ซื้อคอมใหม่")]
+    [TestCase("ออนไลน์อยู่ไหม")]
+    [TestCase("โครงการนี้ถึงไหนแล้ว")]
+    [TestCase("คลอดลูกเมื่อไร")]
+    [TestCase("ปิดโคลสไทม์ฟูล")]
+    [TestCase("เปิดไฟล์ในโฟลเดอร์โปรเจกต์แล้วคลิกเมนู")]
+    [TestCase("ทีมงานประชุมกันที่จุดนัดพบ")]
+    public void OrdinaryThaiIsNotTurnedIntoEnglish(string heard) => Assert.That(new ThaiWords().Apply(heard), Is.EqualTo(heard));
+
+    /// <summary>
+    /// What the voice pack wrote for synthetic speech (two Thai voices, 31 December 2026), and the English names in each
+    /// sentence. Without the word list none is in English letters. The list was written with such output in view, so this
+    /// is no measure of new words; it keeps what works from being lost.
+    /// </summary>
+    [Test]
+    public void SomeOfTheEnglishNamesInMeasuredSentencesComeBack()
+    {
+        (string Heard, string[] English)[] measured =
+        [
+            ("เปิดโครมให้หน่อย", ["Chrome"]),
+            ("ส่งอีเมลหาทีมมาร์เก็ตติ้ง", ["email", "marketing"]),
+            ("เปิดยูทูปแล้วเสิร์ชคําว่าแมนชีเลินนิ่ง", ["YouTube", "search", "machine learning"]),
+            ("เปิดบราเซอร์แล้วเข้าอินเทอร์เน็ต", ["browser", "internet"]),
+            ("เปิดแคลเคเลเทอร์ให้หน่อย", ["calculator"]),
+            ("เปิดไฟรีพอร์ตดอทพีดีเอฟ", ["report", ".pdf"]),
+            ("แก้ไฟรีมีดอทเอ็มดี", ["readme", ".md"]),
+            ("แปลงไฟล์เวย์เป็นเอ็มพีสาม", ["wav", "MP3"]),
+        ];
+        var words = new ThaiWords();
+        var back = measured.SelectMany(m => m.English.Where(e => words.Apply(m.Heard).Contains(e, StringComparison.Ordinal))).ToList();
+        Assert.That(back, Is.EquivalentTo(new[] { "Chrome", "YouTube", "browser", ".pdf", ".md", "MP3" }));
+    }
+
+    [Test]
+    public void TheUsersOwnWordsAreAddedFromAFileWithoutARestart()
+    {
+        using var folder = new NameCheckTests.TempFolder();
+        string path = Path.Combine(folder.Path, "thai-words.txt");
+        Assert.That(ThaiWords.From(path).Apply("เปิดพาวเวอร์บีไอ"), Is.EqualTo("เปิดพาวเวอร์บีไอ"));
+        File.WriteAllText(path, ThaiWords.UserFileHeader + "Power BI = พาวเวอร์บีไอ\r\nab = กข\r\n");
+        Assert.That(ThaiWords.From(path).Apply("เปิดพาวเวอร์บีไอ"), Is.EqualTo("เปิด Power BI"));
+        // Too short to be told from a part of a Thai word.
+        Assert.That(ThaiWords.From(path).Apply("กขค"), Is.EqualTo("กขค"));
+    }
+
+    [Test]
+    public void TwentyThousandWordsTakeNoTimeToSpeakOf()
+    {
+        var lines = Enumerable.Range(0, 20_000).Select(i => $"name{i} = คำเฉพาะ{i:D5}").ToList();
+        var words = new ThaiWords(lines);
+        Assert.That(words.Count, Is.GreaterThan(20_000));
+        string heard = string.Concat(Enumerable.Repeat("ช่วยเปิดคำเฉพาะ19999ในเครื่องแล้วสรุปให้หน่อย ", 10));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 100; i++) words.Apply(heard);
+        // A hundred long sentences. The bound is wide, for a busy test machine.
+        Assert.That(clock.ElapsedMilliseconds, Is.LessThan(5_000));
+        Assert.That(words.Apply(heard), Does.Contain("name19999"));
+    }
+
+    [Test]
+    [CancelAfter(60_000)]
+    public async Task ACommandWithAnEnglishNameArrivesInEnglishLetters()
+    {
+        using var ears = new NameCheckTests.Ears(withVoicePack: true);
+        ears.State.SpeechLanguage = SpeechLanguageChoice.Thai;
+        ears.Pack.Hears = "เปิดยูทูบ";
+        ears.Voice.BeginPushToTalkCapture();
+        ears.Hum();
+        ears.Voice.EndPushToTalkCapture();
+        Assert.That(await Until(() => ears.Heard.Count == 1), Is.True);
+        Assert.That(ears.Heard[0].Command, Is.EqualTo("เปิด YouTube"));
+    }
+
     private static async Task<bool> Until(Func<bool> done, int ms = 8_000)
     {
         for (int waited = 0; waited < ms; waited += 20)

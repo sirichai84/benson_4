@@ -1946,6 +1946,11 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
         languageRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
         voiceBody.Children.Add(languageRow);
 
+        var wordsButton = new WpfControls.Button { Content = "คำศัพท์อังกฤษของฉัน\u2026", HorizontalAlignment = Wpf.HorizontalAlignment.Left, Padding = new Wpf.Thickness(10, 3, 10, 3), Margin = new Wpf.Thickness(0, 0, 0, 6) };
+        wordsButton.ToolTip = "ชื่อแอปและศัพท์เทคนิคที่ Benson ควรเขียนเป็นภาษาอังกฤษเมื่อพูดไทย";
+        wordsButton.Click += (_, _) => OpenThaiWords();
+        voiceBody.Children.Add(wordsButton);
+
         var (pttRow, pttCb) = MakeLabeledCombo("Push-to-Talk", Enum.GetValues<PushToTalkTrigger>().Select(t => ((object)t, t.DisplayName())), v => { if (!_isSyncing) _appState.PushToTalkTrigger = (PushToTalkTrigger)v; });
         pttTriggerCombo = pttCb;
         pttRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
@@ -2580,6 +2585,27 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
                 padding: new Wpf.Thickness(7, 2, 4, 2));
             chip.Margin = new Wpf.Thickness(0, 0, 5, 5);
             _blockedAppsWrap.Children.Add(chip);
+        }
+    }
+
+    /// <summary>The user's word list in Notepad, made with its instructions the first time.</summary>
+    private void OpenThaiWords()
+    {
+        try
+        {
+            string path = BensonPaths.ThaiWordsFilePath;
+            if (!File.Exists(path))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, ThaiWords.UserFileHeader, new System.Text.UTF8Encoding(true));
+            }
+            var notepad = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"));
+            notepad.ArgumentList.Add(path);
+            using var _ = Process.Start(notepad);
+        }
+        catch (Exception ex)
+        {
+            _appState.AppendLog($"Could not open the word list: {ex.Message}");
         }
     }
 

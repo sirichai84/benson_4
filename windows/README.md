@@ -67,6 +67,13 @@ written down on this computer.
 - Saying "Benson" to wake it, open mic follow-ups and the talk shortcut are off in Thai: hold the key.
 - At a question: "ยืนยัน" or "อนุญาต" allows, "ใช่" allows when nothing follows it, "ไม่" or "ยกเลิก" declines.
 - Thai buttons that send, delete or pay (ส่ง, ลบ, ชำระเงิน, โอน and others) ask first, as their English ones do.
+- Everyday commands are done at once, with no model: เปิด Chrome, คัดลอก, วาง, บันทึก, เลิกทำ, เปิดแท็บใหม่,
+  ปิดแท็บ, ย้อนกลับ, เลื่อนลง and the like. Anything longer goes to the model, as in English.
+- The voice pack writes Thai letters only. Listed English names and terms are put back in English letters
+  (โครม becomes Chrome, จุดพีดีเอฟ becomes .pdf). Add your own under **คำศัพท์อังกฤษของฉัน** in the same settings:
+  one `English = สะกดไทย, อีกแบบ` per line, used from the next command on, with no restart.
+- The list only fixes spellings it knows. When a name still comes out wrong, copy what Benson wrote from the log
+  line that starts `STT` into your word file.
 - Benson's spoken replies are not Thai voices.
 - The model's terms: [resources/LICENSES/ZIPFORMER-THAI-NOTICE.txt](resources/LICENSES/ZIPFORMER-THAI-NOTICE.txt).
 

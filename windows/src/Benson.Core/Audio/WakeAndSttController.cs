@@ -978,7 +978,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         DispatchEvents(events);
     }
 
-    private const int ThaiTailMs = 300;
+    private const int ThaiTailMs = 250;
 
     public void EndPushToTalkCapture()
     {
@@ -990,7 +990,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                 _capturedViaPushToTalk = false;
                 return;
             }
-            // Thai has no live words to show that the last one has come: record a little longer after the key is let go.
+            // Thai has no live words to show that the last one has come: record a little longer after the key is let go, as long as OsmoDive does.
             int graceMs = _appState.IsThaiSpeech ? ThaiTailMs : (_latestCommandText.Length > 0 || _usingEarlybird) ? 140 : 180;
             ResetSilenceCommitTimerLocked(graceMs, allowWhilePtt: true);
         }
@@ -4122,6 +4122,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             }
             string raw = whole.Text;
             if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(raw)) return null;
+            if (_appState.IsThaiSpeech) raw = ThaiWords.From(BensonPaths.ThaiWordsFilePath).Apply(raw);
             var cleaned = CleanRefinedTranscript(raw, wakeWord, capturedViaWakeWord);
             var address = capturedViaWakeWord ? null : SpokenAddress.HeardInFinalWording(raw, cleaned, wakeWord);
             // Only a wake-word capture is cut after a name further in, behind side talk.

@@ -206,6 +206,8 @@ public static class BensonPaths
     public static string OpenedSitesFilePath => Path.Combine(DataDirectory, "opened_sites.json");
     public static string PersonaFilePath => Path.Combine(DataDirectory, "persona.md");
     public static string ShortcutsFilePath => Path.Combine(DataDirectory, "shortcuts.md");
+    /// <summary>The user's own English words for Thai speech (<see cref="Audio.ThaiWords"/>).</summary>
+    public static string ThaiWordsFilePath => Path.Combine(DataDirectory, "thai-words.txt");
     public static string SkillsFilePath => Path.Combine(DataDirectory, "skills.json");
     public static string SkillHabitsFilePath => Path.Combine(DataDirectory, "skill-habits.json");
     /// <summary>Everything of the background browser: its cookies, and where the user signed in.</summary>
