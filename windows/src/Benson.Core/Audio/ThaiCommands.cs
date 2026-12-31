@@ -29,7 +29,7 @@ public static partial class ThaiCommands
         ["zoom out", "ซูมออก"],
         ["press enter", "กดเอ็นเทอร์", "กดenter"],
         ["press escape", "กดเอสเคป", "กดesc", "กดescape"],
-        ["minimize", "ย่อหน้าต่าง"],
+        ["minimize", "ย่อหน้าต่าง", "ย่อหน้าต่างนี้", "มินิไมซ์", "มินิไมซ์หน้าต่าง", "minimizeหน้าต่าง", "minimizeหน้าต่างนี้"],
         ["maximize window", "ขยายหน้าต่าง", "ขยายเต็มจอ"],
         ["screenshot", "ถ่ายภาพหน้าจอ", "ถ่ายรูปหน้าจอ", "แคปหน้าจอ", "แคปจอ"],
         ["volume up", "เพิ่มเสียง", "เสียงดังขึ้น", "ดังขึ้น"],

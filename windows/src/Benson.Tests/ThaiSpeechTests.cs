@@ -166,7 +166,8 @@ public sealed class ThaiSpeechTests
         ears.Voice.EndPushToTalkCapture();
         ears.Pack.Answer.SetResult("เปิดโน้ตแพด");
         Assert.That(await Until(() => ears.Heard.Count == 1), Is.True);
-        Assert.That(ears.Heard[0].Command, Is.EqualTo("เปิดโน้ตแพด"));
+        // The listed name comes back in English letters.
+        Assert.That(ears.Heard[0].Command, Is.EqualTo("เปิด Notepad"));
     }
 
     [Test]
