@@ -67,6 +67,7 @@ public static class AboutBenson
 
     private static readonly Credit[] WindowsCredits =
     [
+        new("Thai Zipformer", "Thai speech model by the icefall project, downloaded when Thai is chosen.", "Apache 2.0", "ZIPFORMER-THAI-NOTICE.txt"),
         new("Darian voices", "Spoken reply voices.", "MIT", "DARIAN-LICENSE.txt"),
         new("NAudio", "Records and plays sound.", "MIT", "NAUDIO-LICENSE.txt"),
         new("WebView2 library", "Talks to the web view of Windows, for the background browser.", "BSD 3-Clause", "WEBVIEW2-LICENSE.txt")
