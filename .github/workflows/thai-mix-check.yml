@@ -127,6 +127,7 @@ jobs:
 
           def flat(s): return re.sub(r"[\s,!\?\-]+", "", unicodedata.normalize("NFC", s.lower().replace("\u0e4d\u0e32", "\u0e33"))).strip(".")
 
+          summary = []
           def score(hear, name):
               rows = []
               for label, group in (("clean", clips), ("noise20dB", noisy)):
@@ -140,35 +141,56 @@ jobs:
                   rows.append(f"[{label}] English words {eng_ok}/{eng_all}, Thai words {thai_ok}/{thai_all}, whole sentences {whole}/{len(group)}, real-time factor {secs/audio:.3f}")
               body = "\n".join(rows)
               print(f"=== {name}\n{body}")
-              half = (len(rows) - 2) // 2
-              for n, chunk in (("1", rows[:half + 1]), ("2", rows[half + 1:])):
-                  print(f"::notice title={name} ({n})::" + "\n".join(chunk).replace("%", "%25").replace("\n", "%0A"))
+              summary.append(name + " | " + " | ".join(r for r in rows if r.startswith("[")))
+              if name in ("Zipformer with 0.3 s before", "OpenThai TDT", "OpenThai TDT with 0.3 s before"):
+                  heard = [r for r in rows if not r.startswith("[")]
+                  print(f"::notice title={name}::" + "\n".join(heard[::2] if len(heard) > 40 else heard).replace("%", "%25").replace("\n", "%0A"))
 
           def sherpa(rec):
               def hear(a):
                   s = rec.create_stream(); s.accept_waveform(16000, a); rec.decode_stream(s); return s.result.text
               return hear
 
-          score(sherpa(sherpa_onnx.OfflineRecognizer.from_transducer(encoder=zf[0], decoder=zf[1], joiner=zf[2], tokens=zf[3], num_threads=4)), "Zipformer now")
-          score(sherpa(sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=ctc, tokens=f"{D}/ctc-tokens.txt", num_threads=4, feature_dim=80)), "OpenThai CTC through sherpa-onnx")
+          zip_ = sherpa(sherpa_onnx.OfflineRecognizer.from_transducer(encoder=zf[0], decoder=zf[1], joiner=zf[2], tokens=zf[3], num_threads=4))
+          octc = sherpa(sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=ctc, tokens=f"{D}/ctc-tokens.txt", num_threads=4, feature_dim=80))
+          def led(hear, ms): return lambda a: hear(np.concatenate([np.zeros(16 * ms, "float32"), a, np.zeros(1600, "float32")]))
 
-          # The same graph with the model's own features, to see what sherpa-onnx's features cost.
+          # The transducer head, decoded as the model's own runner does it (greedy, with its jumps).
+          enc_path = fetch(O + "encoder.onnx", "encoder.onnx", "8a0ea0e3d1b840b69cbc2feeabbf00e11a7c15ca9acc5928b88788cdaa7917e1")
+          dj_path = fetch(O + "decoder_joint.onnx", "decoder_joint.onnx", "e6639872668e2707c9af28f59abca759940e5b5d308972df3fa077d25456c9e2")
           fz = np.load(front); w = np.zeros(512, "float32"); w[56:456] = fz["window"]; fb = fz["fb"].astype("float32")
           so = ort.SessionOptions(); so.intra_op_num_threads = 4
-          sess = ort.InferenceSession(ctc, so)
-          def own(x):
+          enc_s = ort.InferenceSession(enc_path, so); dj = ort.InferenceSession(dj_path, so)
+          blank = len(pieces)
+          def features(x):
               frames = len(x) // 160 + 1
               x = np.concatenate([x[:1], x[1:] - 0.97 * x[:-1]]); x = np.pad(x, (256, 256), mode="reflect")
               spec = np.fft.rfft(np.lib.stride_tricks.sliding_window_view(x, 512)[::160] * w, axis=1)
               mel = np.log((np.abs(spec) ** 2).astype("float32") @ fb.T + 5.960464477539063e-08)[:frames]
               mel = (mel - mel.mean(0)) / (np.sqrt(((mel - mel.mean(0)) ** 2).sum(0) / max(len(mel) - 1, 1)) + 1e-5)
-              lp = sess.run(None, {"audio_signal": mel.T[None].astype("float32"), "length": np.array([frames], "int64")})[0][0]
-              ids, last = [], -1
-              for t in lp.argmax(-1):
-                  if t != last and t != len(pieces): ids.append(t)
-                  last = t
+              return mel.T[None].astype("float32"), frames
+          def tdt(x):
+              mel, frames = features(x)
+              e, n = enc_s.run(None, {"audio_signal": mel, "length": np.array([frames], "int64")})
+              h = np.zeros((1, 1, 640), "float32"); c = h.copy(); last = blank; t = sym = 0; ids = []
+              while t < int(n[0]):
+                  out = dj.run(["outputs", "output_states_1", "output_states_2"], {"encoder_outputs": e[:, :, t:t + 1], "targets": np.array([[last]], "int32"), "target_length": np.array([1], "int32"), "input_states_1": h, "input_states_2": c})
+                  lg = out[0][0, 0, 0]; tok = int(lg[:blank + 1].argmax()); jump = int(lg[blank + 1:].argmax())
+                  if tok != blank:
+                      ids.append(tok); last = tok; h, c = out[1], out[2]; sym += 1
+                  elif jump == 0: jump = 1
+                  if jump == 0 and sym >= 10: jump = 1
+                  if jump: sym = 0
+                  t += jump
               return "".join(pieces[i] for i in ids if not pieces[i].startswith("<")).replace("\u2581", " ")
-          score(own, "OpenThai CTC own features")
+
+          score(zip_, "Zipformer as is")
+          score(led(zip_, 300), "Zipformer with 0.3 s before")
+          score(led(zip_, 600), "Zipformer with 0.6 s before")
+          score(led(octc, 300), "OpenThai CTC with 0.3 s before")
+          score(tdt, "OpenThai TDT")
+          score(led(tdt, 300), "OpenThai TDT with 0.3 s before")
+          print("::notice title=Totals::" + "\n".join(summary).replace("%", "%25").replace("\n", "%0A"))
           PY
           python -I "$RUNNER_TEMP/w/measure.py" 2> "$RUNNER_TEMP/err.txt" || {
             cat "$RUNNER_TEMP/err.txt"
