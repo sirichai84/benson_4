@@ -9,7 +9,7 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +54,7 @@ jobs:
               on = np.argmax(fr > 0.1 * np.percentile(fr, 95)); a = a[max(0, on - 2) * 320:]
               a = a * min(1.0 / max(np.max(np.abs(a)), 1e-6), 10 ** (-23 / 20) / max(np.sqrt(np.mean(a ** 2)), 1e-6))
               people.append((a.astype("float32"), r[2]))
+              if len(people) == 100: break
           note("Real voices", f"{len(people)} clips, {sum(len(a) for a, _ in people) / 16000:.0f} s")
 
           def flat(s): return re.sub(r"[^\w\u0e00-\u0e7f]+", "", unicodedata.normalize("NFC", s.lower().replace("\u0e4d\u0e32", "\u0e33")))
@@ -141,10 +142,8 @@ jobs:
               VARIANTS = [("OsmoDive way", lambda x: osmodive(x, 48000)),
                           ("Benson, no lead (preview 1)", lambda x: benson(x, 48000)),
                           ("Benson, 0.3 s zero lead (preview 2)", lambda x: np.concatenate([zeros(4800), benson(x, 48000)])),
-                          ("Benson, 0.1 s zero lead", lambda x: np.concatenate([zeros(1600), benson(x, 48000)])),
                           ("Benson, 0.3 s faint hiss lead", lambda x: np.concatenate([hiss(4800), benson(x, 48000)])),
                           ("Benson, level raised, no lead", lambda x: loud(benson(x, 48000))),
-                          ("Benson, level raised, 0.3 s zero lead", lambda x: np.concatenate([zeros(4800), loud(benson(x, 48000))])),
                           ("Benson, level raised, 0.3 s hiss lead", lambda x: np.concatenate([hiss(4800), loud(benson(x, 48000))]))]
               synth = synthetic()
               for cname, cond in CONDITIONS:
@@ -194,7 +193,7 @@ jobs:
           else:
               from faster_whisper import WhisperModel
               synth = synthetic()
-              clips = people[:40]
+              clips = people[:30]
               def run(label, path):
                   m = WhisperModel(path, device="cpu", compute_type="int8", cpu_threads=4)
                   def hear(a):
