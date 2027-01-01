@@ -70,7 +70,14 @@ public sealed partial class WakeAndSttController
                             }
                             else if (question.IsMessage)
                             {
-                                if (!isYes) break;
+                                if (!isYes)
+                                {
+                                    // In Thai no live words bring a no or a change to the message, so what was heard does.
+                                    if (_appState.IsThaiSpeech && heard.Length > 0)
+                                        lock (_stateLock)
+                                            if (!token.IsCancellationRequested && _messageAnswerStart == asked) TakeAnswerOnceSaidLocked(heard, question);
+                                    break;
+                                }
                                 TakeYes(question, token);
                                 return;
                             }
@@ -99,7 +106,9 @@ public sealed partial class WakeAndSttController
             word = _ring.ReadRange(Math.Max(asked, end - (long)(wordSeconds * 16_000)), end, _muteEndCursor);
         }
         string? heard = await HearAgainAsync(all, token).ConfigureAwait(false);
-        // Without a speech engine for whole sentences, the live words are all there is.
+        // Without a speech engine for whole sentences, the live words are all there is. In Thai they are nonsense, and the
+        // small English model must not take a Thai word for "allow".
+        if (_appState.IsThaiSpeech) return heard ?? string.Empty;
         if (question.IsMessage) return heard ?? live;
         var lexicon = VoiceLexicon.Active;
         if (isHeld || !_usingEarlybird || word.Length > (SpokenAnswer.LongestSeconds + 1) * 16_000 ||

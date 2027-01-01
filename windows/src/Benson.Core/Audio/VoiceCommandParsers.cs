@@ -1224,6 +1224,7 @@ public static class VoiceCommandParsers
 
     public static bool IsExplicitStopIntent(string raw, string wakeWord)
     {
+        if (ThaiSpeech.HasThai(raw)) return ThaiSpeech.IsStop(raw);
         var trimmed = WakeWordMatcher.TrimWhitespaceAndPunctuation(raw);
         if (trimmed.Length == 0 || WakeWordMatcher.LooksLikeThirdPersonOrHypothetical(trimmed)) return false;
 

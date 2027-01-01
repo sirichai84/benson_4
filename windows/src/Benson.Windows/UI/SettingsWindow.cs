@@ -140,6 +140,7 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
 
     // More settings expander
     private readonly WpfControls.CheckBox _chimesToggle;
+    private WpfControls.ComboBox? _speechLanguageCombo;
     private readonly WpfControls.ComboBox _pttTriggerCombo;
     private readonly WpfControls.Grid _pttModeRow;
     private readonly WpfControls.ComboBox _pttModeCombo;
@@ -814,6 +815,7 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
             if (_keepListeningCombo is { } keepCombo) SelectComboByTag(keepCombo, _appState.OpenMicMinutes);
             if (_personaCombo is { } personaCombo) SelectComboByTag(personaCombo, _appState.Persona);
             if (_callMeBox is { IsKeyboardFocusWithin: false } nameBox) nameBox.Text = _appState.CallMe;
+            if (_speechLanguageCombo is { } languageCombo) SelectComboByTag(languageCombo, _appState.SpeechLanguage);
             SelectComboByTag(_pttTriggerCombo, _appState.PushToTalkTrigger);
             _pttModeRow.Visibility = _appState.PushToTalkTrigger != PushToTalkTrigger.Off ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
             SelectComboByTag(_pttModeCombo, _appState.PushToTalkMode);
@@ -937,6 +939,13 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
                 ? $"Installing the voice pack ({pkName}, {pkSize})\u2026"
                 : _appState.ParakeetStatusNote;
             _speechStatusText.Foreground = WpfHelpers.TextSecondaryBrush;
+        }
+        else if (!needsPack && _appState.IsThaiSpeech)
+        {
+            _speechStatusText.Text = _appState.PushToTalkTrigger == PushToTalkTrigger.Off
+                ? "ภาษาไทย: เลือกปุ่ม Push-to-Talk ก่อน"
+                : $"ภาษาไทย: กดปุ่ม {_appState.PushToTalkTrigger.DisplayName()} ค้างแล้วพูด ($0 offline)";
+            _speechStatusText.Foreground = WpfHelpers.AccentGreenBrush;
         }
         else if (!needsPack)
         {
@@ -1930,6 +1939,18 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
         chRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
         voiceBody.Children.Add(chRow);
 
+        var (languageRow, languageCb) = MakeLabeledCombo("Speech language",
+            Enum.GetValues<SpeechLanguageChoice>().Select(l => ((object)l, l == SpeechLanguageChoice.Thai ? "ไทย (กดปุ่มค้างพูด)" : "Automatic")),
+            v => { if (!_isSyncing) _appState.SpeechLanguage = (SpeechLanguageChoice)v; });
+        _speechLanguageCombo = languageCb;
+        languageRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
+        voiceBody.Children.Add(languageRow);
+
+        var wordsButton = new WpfControls.Button { Content = "คำศัพท์อังกฤษของฉัน\u2026", HorizontalAlignment = Wpf.HorizontalAlignment.Left, Padding = new Wpf.Thickness(10, 3, 10, 3), Margin = new Wpf.Thickness(0, 0, 0, 6) };
+        wordsButton.ToolTip = "ชื่อแอปและศัพท์เทคนิคที่ Benson ควรเขียนเป็นภาษาอังกฤษเมื่อพูดไทย";
+        wordsButton.Click += (_, _) => OpenThaiWords();
+        voiceBody.Children.Add(wordsButton);
+
         var (pttRow, pttCb) = MakeLabeledCombo("Push-to-Talk", Enum.GetValues<PushToTalkTrigger>().Select(t => ((object)t, t.DisplayName())), v => { if (!_isSyncing) _appState.PushToTalkTrigger = (PushToTalkTrigger)v; });
         pttTriggerCombo = pttCb;
         pttRow.Margin = new Wpf.Thickness(0, 0, 0, 6);
@@ -2564,6 +2585,27 @@ public sealed partial class SettingsWindow : Wpf.Window, IDisposable
                 padding: new Wpf.Thickness(7, 2, 4, 2));
             chip.Margin = new Wpf.Thickness(0, 0, 5, 5);
             _blockedAppsWrap.Children.Add(chip);
+        }
+    }
+
+    /// <summary>The user's word list in Notepad, made with its instructions the first time.</summary>
+    private void OpenThaiWords()
+    {
+        try
+        {
+            string path = BensonPaths.ThaiWordsFilePath;
+            if (!File.Exists(path))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, ThaiWords.UserFileHeader, new System.Text.UTF8Encoding(true));
+            }
+            var notepad = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"));
+            notepad.ArgumentList.Add(path);
+            using var _ = Process.Start(notepad);
+        }
+        catch (Exception ex)
+        {
+            _appState.AppendLog($"Could not open the word list: {ex.Message}");
         }
     }
 

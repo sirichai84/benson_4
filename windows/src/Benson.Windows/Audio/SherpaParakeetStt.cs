@@ -12,7 +12,7 @@ using SherpaOnnx;
 namespace Benson.Windows.Audio;
 
 /// <summary>
-/// Offline Sherpa-ONNX Parakeet TDT 0.6B v3 (int8) speech-to-text engine:
+/// Offline Sherpa-ONNX transducer speech-to-text engine (Parakeet TDT 0.6B int8, or the Thai Zipformer):
 /// - Deduplicated lazy load so concurrent warm-loads and transcriptions share one model allocation.
 /// - Deferred unload while <c>_activeTranscriptions &gt; 0</c> so inference never tears down mid-decode.
 /// - 99.5th-percentile AGC + soft clipping, minimum padding (18,400 samples), 1,600 trailing silence, and 240,000-sample cap.
@@ -20,11 +20,14 @@ namespace Benson.Windows.Audio;
 /// </summary>
 public sealed class SherpaParakeetStt : IParakeetStt
 {
-    private readonly record struct ModelSpec(ParakeetModelChoice Choice, int FeatureDim, string ShortName);
+    private readonly record struct ModelSpec(ParakeetModelChoice Choice, int FeatureDim, string ModelType, string ShortName);
 
-    private static ModelSpec GetSpec(ParakeetModelChoice choice) => choice == ParakeetModelChoice.EnglishV2
-        ? new(ParakeetModelChoice.EnglishV2, 128, "Parakeet v2")
-        : new(ParakeetModelChoice.MultilingualV3, 128, "Parakeet v3");
+    private static ModelSpec GetSpec(ParakeetModelChoice choice) => choice switch
+    {
+        ParakeetModelChoice.EnglishV2 => new(choice, 128, "nemo_transducer", "Parakeet v2"),
+        ParakeetModelChoice.ThaiZipformer => new(choice, 80, "transducer", "Thai voice"),
+        _ => new(ParakeetModelChoice.MultilingualV3, 128, "nemo_transducer", "Parakeet v3")
+    };
 
     private const int MinInputSamples = 3_200;
     private const int MinPaddedSamples = 18_400;
@@ -40,6 +43,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private ParakeetModelChoice? _loadedChoice;
     private ParakeetModelChoice? _activeLoadChoice;
     private OfflineRecognizer? _recognizer;
+    /// <summary>The loaded recognizer when it is the Thai one.</summary>
+    private volatile OfflineRecognizer? _thaiRecognizer;
     private Task<OfflineRecognizer?>? _activeLoadTask;
     private ulong _loadGeneration;
     private int _activeTranscriptions;
@@ -166,8 +171,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
                     if (Environment.TickCount64 - reportedAt < 350) return;
                     reportedAt = Environment.TickCount64;
                     status?.Report(string.Format(
-                        CultureInfo.InvariantCulture, "Downloading Parakeet... {0}% ({1:F0}/{2:F0} MB)",
-                        (before + arrived) * 100 / all, (before + arrived) / 1048576.0, all / 1048576.0));
+                        CultureInfo.InvariantCulture, "Downloading {3}... {0}% ({1:F0}/{2:F0} MB)",
+                        (before + arrived) * 100 / all, (before + arrived) / 1048576.0, all / 1048576.0, spec.ShortName));
                 }, ct).ConfigureAwait(false);
                 before += file.Bytes;
             }
@@ -293,9 +298,11 @@ public sealed class SherpaParakeetStt : IParakeetStt
             float[] prepared = PrepareAudioForParakeet(pcm16k);
             if (prepared.Length == 0) return HeardSpeech.Nothing;
 
+            bool isThai = ReferenceEquals(recognizer, _thaiRecognizer);
             var heard = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
+                if (isThai) return TranscribeThai(recognizer, prepared, ct);
                 using var stream = recognizer.CreateStream();
                 stream.AcceptWaveform(16000, prepared);
                 recognizer.Decode(stream);
@@ -324,6 +331,34 @@ public sealed class SherpaParakeetStt : IParakeetStt
         {
             ReleaseAfterTranscription();
         }
+    }
+
+    /// <summary>
+    /// Silence put in front of what the Thai model hears. Without it the model can leave out the first word, which in a
+    /// command is the verb: on 32 synthetic test sentences read twice, the Thai words found went from 98 of 110 to 104,
+    /// and with noise added from 95 to 103 (measured on 31 December 2026).
+    /// </summary>
+    private const int ThaiLeadSamples = 4_800;
+
+    /// <summary>
+    /// The Thai model is made for one utterance, so a long recording is decoded in parts cut at its pauses. No word times:
+    /// they only serve to cut Benson's name off, and Thai is push-to-talk.
+    /// </summary>
+    private static HeardSpeech TranscribeThai(OfflineRecognizer recognizer, float[] audio, CancellationToken ct)
+    {
+        var texts = new List<string>();
+        foreach (var (start, length) in AudioParts.Split(audio))
+        {
+            ct.ThrowIfCancellationRequested();
+            using var stream = recognizer.CreateStream();
+            var part = new float[ThaiLeadSamples + length];
+            audio.AsSpan(start, length).CopyTo(part.AsSpan(ThaiLeadSamples));
+            stream.AcceptWaveform(16000, part);
+            recognizer.Decode(stream);
+            if ((stream.Result.Text ?? string.Empty).Trim() is { Length: > 0 } text) texts.Add(text);
+        }
+        return new HeardSpeech(
+            CloudSttClient.CleanCloudTranscript(ThaiSpeech.Normalize(string.Join(' ', texts)), string.Empty), []);
     }
 
     /// <summary>
@@ -465,13 +500,14 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
             var cfg = new OfflineRecognizerConfig();
             cfg.FeatConfig.SampleRate = 16000;
-            // Both parakeet-tdt-0.6b-v2 and v3 FastConformer expect 128 log-mel filterbank bins.
+            // Both parakeet-tdt-0.6b-v2 and v3 FastConformer expect 128 log-mel filterbank bins, the Zipformer 80.
             cfg.FeatConfig.FeatureDim = spec.FeatureDim;
-            cfg.ModelConfig.Transducer.Encoder = Path.Combine(dir, "encoder.int8.onnx");
-            cfg.ModelConfig.Transducer.Decoder = Path.Combine(dir, "decoder.int8.onnx");
-            cfg.ModelConfig.Transducer.Joiner = Path.Combine(dir, "joiner.int8.onnx");
-            cfg.ModelConfig.Tokens = Path.Combine(dir, "tokens.txt");
-            cfg.ModelConfig.ModelType = "nemo_transducer";
+            var files = VoicePackFiles.For(spec.Choice);
+            cfg.ModelConfig.Transducer.Encoder = Path.Combine(dir, files[0].Name);
+            cfg.ModelConfig.Transducer.Decoder = Path.Combine(dir, files[1].Name);
+            cfg.ModelConfig.Transducer.Joiner = Path.Combine(dir, files[2].Name);
+            cfg.ModelConfig.Tokens = Path.Combine(dir, files[3].Name);
+            cfg.ModelConfig.ModelType = spec.ModelType;
             cfg.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
             cfg.ModelConfig.Provider = "cpu";
             cfg.ModelConfig.Debug = 0;
@@ -489,6 +525,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
                         displaced = _recognizer;
                     _recognizer = created;
                     _loadedChoice = spec.Choice;
+                    _thaiRecognizer = spec.Choice == ParakeetModelChoice.ThaiZipformer ? created : null;
                     _activeLoadTask = null;
                     _activeLoadChoice = null;
                     _lastLoggedError = null;

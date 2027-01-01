@@ -889,8 +889,19 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         }
     }
 
+    private void Tell(string note)
+    {
+        _appState.LiveStatusText = note;
+        _appState.AppendLog(note);
+    }
+
     private void StartManualCapture(bool asSteering)
     {
+        if (_appState.IsThaiSpeech)
+        {
+            Tell($"ภาษาไทย: กดปุ่ม {_appState.PushToTalkTrigger.DisplayName()} ค้างไว้แล้วพูด");
+            return;
+        }
         // A key or a click that starts it opens the microphone again.
         _appState.IsMuted = false;
         if (!_appState.IsWakeListeningEnabled)
@@ -928,6 +939,11 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         {
             if (_capturedViaPushToTalk) return;
         }
+        if (_appState.IsThaiSpeech && !_parakeet.IsModelDownloaded)
+        {
+            Tell("ยังไม่ได้ดาวน์โหลดโมเดลเสียงไทย (เปิด Settings แล้วกดดาวน์โหลด)");
+            return;
+        }
 
         var mode = _appState.PushToTalkMode;
         if (IsTtsSpeaking?.Invoke() == true)
@@ -962,6 +978,8 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         DispatchEvents(events);
     }
 
+    private const int ThaiTailMs = 250;
+
     public void EndPushToTalkCapture()
     {
         lock (_stateLock)
@@ -972,7 +990,8 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                 _capturedViaPushToTalk = false;
                 return;
             }
-            int graceMs = (_latestCommandText.Length > 0 || _usingEarlybird) ? 140 : 180;
+            // Thai has no live words to show that the last one has come: record a little longer after the key is let go, as long as OsmoDive does.
+            int graceMs = _appState.IsThaiSpeech ? ThaiTailMs : (_latestCommandText.Length > 0 || _usingEarlybird) ? 140 : 180;
             ResetSilenceCommitTimerLocked(graceMs, allowWhilePtt: true);
         }
     }
@@ -2183,6 +2202,9 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
 
     private void HandleTranscriptInternal(string fullText, bool isFinal)
     {
+        // In Thai the live words are nonsense from the English model. Nothing is woken, typed, scrolled or approved by them:
+        // a command is what the Thai voice pack hears while the key is held.
+        if (_appState.IsThaiSpeech) return;
         var lower = fullText.ToLowerInvariant();
         var previewWords = fullText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var preview = previewWords.Length <= 8
@@ -2954,7 +2976,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                 pcm = _ring.ReadRange(from, _ring.WriteCursor, _muteEndCursor);
             }
             // Without a speech engine for whole sentences, the live words are all there is.
-            string heard = await HearAgainAsync(pcm, token).ConfigureAwait(false) ?? live;
+            string heard = await HearAgainAsync(pcm, token).ConfigureAwait(false) ?? (_appState.IsThaiSpeech ? string.Empty : live);
             lock (_stateLock)
             {
                 // More was said in the meantime.
@@ -3168,9 +3190,11 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
 
         CommandTaken?.Invoke();
         bool needsGeminiAudio = fromOpenSession && _appState.UsesGoogleHelper;
-        bool allowEarlybirdEmptyPtt = usedEarlybird && wasPtt;
-        short[] pcmSnapshot = (!wasLiveDictating && (cmd.Length > 0 || allowEarlybirdEmptyPtt) &&
-                               (_appState.SttMode != STTProviderMode.WindowsLocal || needsGeminiAudio))
+        bool isThai = _appState.IsThaiSpeech;
+        // In Thai the voice pack alone writes the command down, whichever engine listens live, if any.
+        bool heardWhileHeld = wasPtt && (usedEarlybird || isThai);
+        short[] pcmSnapshot = (!wasLiveDictating && (cmd.Length > 0 || heardWhileHeld) &&
+                               (_appState.SttMode != STTProviderMode.WindowsLocal || needsGeminiAudio || isThai))
             ? SnapshotCommandAudio()
             : [];
         short[] heard = pcmSnapshot.Length > 0 ? pcmSnapshot : SnapshotCommandAudio();
@@ -3249,7 +3273,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             return;
         }
 
-        if (cmd.Length == 0 && !allowEarlybirdEmptyPtt)
+        if (cmd.Length == 0 && !heardWhileHeld)
         {
             LogIgnored(HeardNoWords, shown);
             if (!steering && _appState.Phase == JarvisPhase.Listening && !_hasRunningTask())
@@ -3359,13 +3383,13 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             return;
         }
 
-        if (usedEarlybird)
+        if (usedEarlybird || (isThai && wasPtt))
         {
             float cachedMinConf = cachedEarlybirdUpdate is { Words.Count: > 0 }
                 ? cachedEarlybirdUpdate.MinCommandWordConfidence(wakeWord, wasWakeCaptured)
                 : 0.0f;
             bool isTentativeOpenNoise = fromOpenSession &&
-                                        !allowEarlybirdEmptyPtt &&
+                                        !heardWhileHeld &&
                                         VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, isAnswer);
             if (isTentativeOpenNoise && cachedMinConf >= 0.90f)
             {
@@ -3413,7 +3437,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                                        !useSystemSpeech &&
                                        _parakeet.IsModelDownloaded &&
                                        pcmSnapshot.Length >= MinSpeechClipSamples &&
-                                       EarlybirdLocalStt.ShouldRefineWithParakeet(cachedEarlybirdUpdate, cmd, wakeWord, wasWakeCaptured);
+                                       (isThai || EarlybirdLocalStt.ShouldRefineWithParakeet(cachedEarlybirdUpdate, cmd, wakeWord, wasWakeCaptured));
 
             var refining = Task.Run(async () =>
             {
@@ -3452,7 +3476,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                     if (restartEb) BeginRecognitionSession(goesOn: true);
 
                     string resolvedCmd = cmd;
-                    if (finalUpdate is { Text.Length: > 0 })
+                    if (!isThai && finalUpdate is { Text.Length: > 0 })
                     {
                         var extracted = VoiceTurnPolicy.ExtractActiveCommand(finalUpdate.Text, wakeWord, wasWakeCaptured, capturedBaseline);
                         if (extracted.Length > 0) resolvedCmd = extracted;
@@ -4098,6 +4122,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             }
             string raw = whole.Text;
             if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(raw)) return null;
+            if (_appState.IsThaiSpeech) raw = ThaiWords.From(BensonPaths.ThaiWordsFilePath).Apply(raw);
             var cleaned = CleanRefinedTranscript(raw, wakeWord, capturedViaWakeWord);
             var address = capturedViaWakeWord ? null : SpokenAddress.HeardInFinalWording(raw, cleaned, wakeWord);
             // Only a wake-word capture is cut after a name further in, behind side talk.
@@ -4398,7 +4423,8 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
     /// Call it under the audio lock.
     /// </summary>
     private long UserSpokeUntil() =>
-        OthersTalkedOn && _lastVoiceInFrontCursor > _commandStartCursor ? Math.Min(_ring.WriteCursor, _lastVoiceInFrontCursor + 4_800) : _ring.WriteCursor;
+        // In Thai the key alone says where the command ends: a soft last word is the user's too.
+        !_appState.IsThaiSpeech && OthersTalkedOn && _lastVoiceInFrontCursor > _commandStartCursor ? Math.Min(_ring.WriteCursor, _lastVoiceInFrontCursor + 4_800) : _ring.WriteCursor;
 
     private short[] SnapshotSince(long cursor)
     {
