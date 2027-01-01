@@ -1,0 +1,197 @@
+# Temporary: compares what happens to the sound before the Thai model in Benson and in OsmoDive. Removed afterwards.
+name: Measure the Thai audio path
+on:
+  push:
+    branches: [ "claude/**" ]
+    paths: [ ".github/workflows/thai-path-check.yml" ]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install sherpa-onnx==1.13.8 edge-tts numpy scipy soundfile
+      - name: Measure
+        run: |
+          mkdir -p "$RUNNER_TEMP/w" && cat > "$RUNNER_TEMP/w/measure.py" <<'PY'
+          import asyncio, hashlib, os, re, tarfile, unicodedata, urllib.request, traceback
+          import numpy as np, soundfile as sf, sherpa_onnx, edge_tts
+          from scipy.signal import lfilter, resample_poly, fftconvolve
+          D = os.environ["RUNNER_TEMP"] + "/data"; os.makedirs(D, exist_ok=True)
+          def note(title, text):
+              print(f"=== {title}\n{text}")
+              print(f"::notice title={title}::" + text[:60000].replace("%", "%25").replace("\n", "%0A"))
+          def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+          def fetch(url, name):
+              p = f"{D}/{name}"; urllib.request.urlretrieve(url, p); return p
+
+          Z = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/"
+          names = ["encoder-epoch-12-avg-5.int8.onnx", "decoder-epoch-12-avg-5.onnx", "joiner-epoch-12-avg-5.int8.onnx", "tokens.txt"]
+          zf = [fetch(Z + ("data/lang_bpe_2000/" if n == "tokens.txt" else "exp/") + n, n) for n in names]
+
+          # Is OsmoDive's model the same files?
+          try:
+              tar = fetch("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-thai-2024-06-20.tar.bz2", "o.tar.bz2")
+              lines = []
+              with tarfile.open(tar) as t:
+                  for m in t.getmembers():
+                      n = os.path.basename(m.name)
+                      if n in names:
+                          same = hashlib.sha256(t.extractfile(m).read()).hexdigest() == sha(f"{D}/{n}")
+                          lines.append(f"{n}: {'same' if same else 'DIFFERENT'}")
+              note("OsmoDive model files against Benson's", "\n".join(lines))
+          except Exception:
+              note("OsmoDive model files against Benson's", traceback.format_exc()[-1500:])
+
+          # ---- the two ways from the microphone's samples to what the model hears ----
+          def osmodive(x, rate):
+              if rate == 16000: return x
+              g = np.gcd(rate, 16000); up, down = 16000 // g, rate // g
+              cutoff = min(1.0, 16000 / rate) * 0.95; half = 16 / cutoff; reach = int(np.ceil(half))
+              n = int(round(len(x) * 16000 / rate)); i = np.arange(n, dtype=np.int64)
+              whole, phase = i * down // up, (i * down) % up
+              out = np.zeros(n); weight = np.zeros(n)
+              frac = phase / up
+              for t in range(2 * reach + 1):
+                  d = t - reach - frac
+                  u = d / half
+                  w = cutoff * np.sinc(cutoff * d) * np.where(np.abs(u) >= 1, 0, 0.42 + 0.5 * np.cos(np.pi * u) + 0.08 * np.cos(2 * np.pi * u))
+                  k = whole - reach + t; ok = (k >= 0) & (k < len(x))
+                  out[ok] += x[k[ok]] * w[ok]; weight[ok] += w[ok]
+              return (out / np.maximum(weight, 1e-9)).astype("float32")
+
+          def benson(x, rate, lead=4800):
+              # LinearPcm16kResampler: a low pass at 7 kHz, then straight lines between samples.
+              fc = min(7000.0, rate * 0.45); w0 = 2 * np.pi * fc / rate; c = np.cos(w0); al = np.sin(w0) / np.sqrt(2)
+              b = np.array([(1 - c) / 2, 1 - c, (1 - c) / 2]) / (1 + al); a = np.array([1, -2 * c / (1 + al), (1 - al) / (1 + al)])
+              y = lfilter(b, a, x)
+              pos = np.arange(0, len(y) - 1, rate / 16000)
+              y = np.interp(pos, np.arange(len(y)), y)
+              # HighPassFilter85Hz, then 16 bits, as the ring keeps it.
+              y = lfilter([0.9677, -0.9677], [1, -0.9677], y)
+              y = np.clip(np.round(y * 32768), -32768, 32767) / 32768
+              y = np.concatenate([y, np.zeros(1600)])
+              if len(y) < 18400: y = np.concatenate([y, np.zeros(18400 - len(y))])
+              return np.concatenate([np.zeros(lead), y]).astype("float32")
+
+          rec = sherpa_onnx.OfflineRecognizer.from_transducer(encoder=zf[0], decoder=zf[1], joiner=zf[2], tokens=zf[3], num_threads=4)
+          def hear(r, a):
+              s = r.create_stream(); s.accept_waveform(16000, a); r.decode_stream(s); return s.result.text
+          def flat(s): return re.sub(r"[\s,\.!\?\-]+", "", unicodedata.normalize("NFC", s.lower().replace("\u0e4d\u0e32", "\u0e33")))
+          def errors(ref, got):
+              prev = list(range(len(got) + 1))
+              for i, r in enumerate(ref, 1):
+                  cur = [i]
+                  for j, g in enumerate(got, 1): cur.append(min(prev[j] + 1, cur[-1] + 1, prev[j - 1] + (r != g)))
+                  prev = cur
+              return prev[-1]
+
+          # Real people: the recordings that come with the model. Synthetic: two Thai voices.
+          real = []
+          for i in range(3):
+              a, sr = sf.read(fetch(Z + f"test_wavs/{i}.wav", f"{i}.wav"), dtype="float32"); real.append(a)
+          SAY = [("เปิด Chrome ให้หน่อย", ["เปิด", "ให้"]), ("เปิดโปรแกรม Visual Studio Code", ["เปิด", "โปรแกรม"]),
+                 ("ส่ง email หาทีม marketing", ["ส่ง", "ทีม"]), ("สร้าง folder ใหม่ชื่อ project", ["สร้าง", "ใหม่"]),
+                 ("เปิดไฟล์ Excel ล่าสุด", ["เปิด", "ล่าสุด"]), ("copy ข้อความนี้ไปวางใน Notepad", ["ข้อความ", "วาง"]),
+                 ("ปิด tab นี้", ["ปิด"]), ("เปิด browser แล้วเข้า internet", ["เปิด", "เข้า"]),
+                 ("กดเมนู File แล้วเลือก Save As", ["เมนู", "เลือก"]), ("เลื่อนลงอีกหน่อย", ["เลื่อนลง"]),
+                 ("คัดลอกทั้งหมด", ["คัดลอก", "ทั้งหมด"]), ("เปิดเครื่องคิดเลข", ["เปิด", "เครื่องคิดเลข"]),
+                 ("บันทึกไฟล์นี้", ["บันทึก"]), ("ย้อนกลับ", ["ย้อนกลับ"]),
+                 ("วันนี้มีนัดประชุมกี่โมง", ["วันนี้", "ประชุม"]), ("ช่วยสรุปหน้าจอนี้ให้หน่อย", ["สรุป", "หน้าจอ"])]
+          synth = []
+          async def make(text, voice, path):
+              for attempt in range(7):
+                  try:
+                      await asyncio.sleep(1); await edge_tts.Communicate(text, voice).save(path); return True
+                  except Exception:
+                      await asyncio.sleep(10 * (attempt + 1))
+              return False
+          for v in ("th-TH-PremwadeeNeural", "th-TH-NiwatNeural"):
+              for i, (text, words) in enumerate(SAY):
+                  p = f"{D}/{v}-{i}.mp3"
+                  if not asyncio.run(make(text, v, p)): continue
+                  a, sr = sf.read(p, dtype="float32"); synth.append((resample_poly(a, 16000, sr).astype("float32"), words))
+
+          rng = np.random.default_rng(1)
+          def room(a):
+              n = int(0.5 * 16000); h = rng.standard_normal(n) * np.exp(-6.9 * np.arange(n) / n); h[0] = 0
+              h *= 0.6 / np.sqrt(np.sum(h ** 2)); h[0] = 1.0
+              y = fftconvolve(a, h)[:len(a)]
+              return (y * np.max(np.abs(a)) / max(np.max(np.abs(y)), 1e-9)).astype("float32")
+          def noisy(a, snr): return a + (rng.standard_normal(len(a)) * np.sqrt(np.mean(a ** 2)) / 10 ** (snr / 20)).astype("float32")
+          CONDITIONS = [("clean", lambda a: a), ("20 dB quieter", lambda a: a * 0.1), ("30 dB quieter", lambda a: a * 0.03),
+                        ("noise 10 dB", lambda a: noisy(a, 10)), ("room echo", room), ("room + noise 10 dB", lambda a: noisy(room(a), 10)),
+                        ("far mic: quiet, room, noise", lambda a: noisy(room(a), 10) * 0.05)]
+          reference = [flat(hear(rec, np.concatenate([a, np.zeros(8000, "float32")]))) for a in real]
+          note("Real recordings, clean, as transcribed", "\n".join(reference))
+
+          def run(r, path, rate, cond):
+              def mic(a):
+                  up = resample_poly(cond(a), rate // 100, 160).astype("float32")
+                  return path(up, rate)
+              e = sum(errors(ref, flat(hear(r, mic(a)))) for a, ref in zip(real, reference)) / sum(map(len, reference))
+              found = total = 0
+              for a, words in synth:
+                  # The key is pressed a moment before the words and let go a moment after.
+                  g = flat(hear(r, mic(np.concatenate([np.zeros(3200, "float32"), a, np.zeros(4000, "float32")]))))
+                  found += sum(flat(w) in g for w in words); total += len(words)
+              return f"real voice CER {e:5.1%} | synthetic Thai words {found}/{total}"
+
+          paths = [("OsmoDive path", lambda x, sr: osmodive(x, sr)),
+                   ("Benson preview 2", lambda x, sr: benson(x, sr)),
+                   ("Benson without lead silence", lambda x, sr: benson(x, sr, lead=0))]
+          for rate in (48000, 44100):
+              rows = []
+              for cname, cond in CONDITIONS:
+                  for pname, path in paths:
+                      rng = np.random.default_rng(1)
+                      rows.append(f"{cname} | {pname}: {run(rec, path, rate, cond)}")
+              note(f"Zipformer, microphone at {rate}", "\n".join(rows))
+
+          # OpenThai's CTC head on the same sound.
+          try:
+              O = "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205/resolve/3791e157165e9f72d1c7010858de5228203be860/onnx/"
+              ctc = fetch(O + "ctc.onnx", "ctc.onnx"); spm = fetch(O + "tokenizer.model", "tokenizer.model")
+              def varint(b, i):
+                  n = s = 0
+                  while True:
+                      n |= (b[i] & 127) << s; i += 1; s += 7
+                      if b[i - 1] < 128: return n, i
+              def fields(b):
+                  i = 0
+                  while i < len(b):
+                      key, i = varint(b, i)
+                      if key & 7 == 2:
+                          n, i = varint(b, i); yield key >> 3, b[i:i + n]; i += n
+                      elif key & 7 == 0: _, i = varint(b, i)
+                      elif key & 7 == 5: i += 4
+                      else: i += 8
+              pieces = [dict(fields(v))[1].decode() for k, v in fields(open(spm, "rb").read()) if k == 1]
+              open(f"{D}/ctc-tokens.txt", "w", encoding="utf-8").write("".join(f"{p} {i}\n" for i, p in enumerate(pieces)) + f"<blk> {len(pieces)}\n")
+              def enc(n):
+                  out = b""
+                  while n > 127: out += bytes([n & 127 | 128]); n >>= 7
+                  return out + bytes([n])
+              def part(field, data): return enc(field << 3 | 2) + enc(len(data)) + data
+              with open(ctc, "ab") as f:
+                  for k, v in {"vocab_size": str(len(pieces) + 1), "subsampling_factor": "8", "normalize_type": "per_feature", "model_type": "EncDecCTCModelBPE"}.items():
+                      f.write(part(14, part(1, k.encode()) + part(2, v.encode())))
+              o = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=ctc, tokens=f"{D}/ctc-tokens.txt", num_threads=4, feature_dim=80)
+              rows = []
+              for cname, cond in CONDITIONS:
+                  for pname, path in paths[:2]:
+                      rng = np.random.default_rng(1)
+                      rows.append(f"{cname} | {pname}: {run(o, path, 48000, cond)}")
+              note("OpenThai CTC, microphone at 48000", "\n".join(rows))
+          except Exception:
+              note("OpenThai CTC", traceback.format_exc()[-2000:])
+          PY
+          python -I "$RUNNER_TEMP/w/measure.py" 2> "$RUNNER_TEMP/err.txt" || {
+            cat "$RUNNER_TEMP/err.txt"
+            echo "::error title=Why::$(tail -c 2500 "$RUNNER_TEMP/err.txt" | python -c 'import sys; print(sys.stdin.read().replace("%","%25").replace("\r","").replace("\n","%0A"))')"
+            exit 1
+          }
